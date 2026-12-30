@@ -590,10 +590,10 @@ public:
 		std::set<int3> visited;
 		for(const auto & step : cardinal)
 		{
-			const auto near = pos + step;
-			if(!forest(near) || visited.count(near)) continue;
-			std::vector<int3> stand{near};
-			visited.insert(near);
+			const auto adjacentTile = pos + step;
+			if(!forest(adjacentTile) || visited.count(adjacentTile)) continue;
+			std::vector<int3> stand{adjacentTile};
+			visited.insert(adjacentTile);
 			for(size_t i = 0; i < stand.size() && stand.size() < matureStand; ++i)
 				for(const auto & delta : cardinal)
 				{
@@ -622,13 +622,13 @@ public:
 				const int token = readToken(map, draft, cell.pos + int3(dx, dy, 0));
 				if(token < 0) continue;
 				++total;
-				const bool near = distance <= 4;
-				close += near;
+				const bool isNearby = distance <= 4;
+				close += isNearby;
 				const int kind = token >> 8;
 				if(blocksExploration(kind))
 				{
 					features[2 + kind] += 1;
-					if(near) features[kind - 1] += 1;
+					if(isNearby) features[kind - 1] += 1;
 				}
 				if((token & 15) >= 8) features[6] += 1;
 			}

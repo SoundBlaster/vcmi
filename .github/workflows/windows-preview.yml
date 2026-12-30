@@ -106,7 +106,7 @@ jobs:
             -DENABLE_STRICT_COMPILATION=OFF -DENABLE_TEST=OFF -DENABLE_DISCORD=OFF -DENABLE_MMAI=OFF ^
             -DENABLE_EDITOR=OFF -DENABLE_CLIENT=ON -DENABLE_SERVER=ON -DENABLE_LAUNCHER=ON -DENABLE_INNOEXTRACT=ON ^
             -DENABLE_SDL3=ON -DENABLE_HD2D=%RENDERER% -DWORLDNINE_DEFAULT_HEROES3D=${{ matrix.edition == 'Heroes3D' && 'ON' || 'OFF' }} || exit /b 1
-          cmake --build --preset %PRESET% || exit /b 1
+          cmake --build --preset %PRESET% -- -k 0 || exit /b 1
           cd out\build\%PRESET% || exit /b 1
           cpack -G ZIP -C RelWithDebInfo || exit /b 1
           if not exist "%VCMI_PACKAGE_FILE_NAME%.zip" exit /b 1
@@ -118,6 +118,17 @@ jobs:
           archive: false
           if-no-files-found: error
           path: out/build/${{ env.PRESET }}/${{ env.VCMI_PACKAGE_FILE_NAME }}.zip
+
+      - name: Preserve runtime and probe for installer retries
+        if: matrix.edition != 'ZIP'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Runtime-${{ matrix.edition }}
+          retention-days: 2
+          if-no-files-found: error
+          path: |
+            out/build/${{ env.PRESET }}/${{ env.VCMI_PACKAGE_FILE_NAME }}.zip
+            region_probe.exe
 
       - name: Compile per-user installer
         if: matrix.edition != 'ZIP'
