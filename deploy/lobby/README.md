@@ -35,10 +35,13 @@ an open TCP port by itself is not an end-to-end test.
 
 ### Deployment inventory and recovery
 
-The landing page offers WorldNine Classic 2D and Heroes3D for macOS arm64
-and retains preview `toroid-preview-da6c93a` for macOS arm64 and Windows x64.
-Deploy the two Mac disk images, their source archives and `SHA256SUMS`
-separately under `site/releases/2027/`. The older maps
+The landing page offers WorldNine Classic 2D and Heroes3D for Windows 10/11
+x64 and macOS arm64. The archive links to preview `toroid-preview-da6c93a`
+on GitHub for both platforms. Deploy the two Mac disk images, their source
+archives and `SHA256SUMS` separately under `site/releases/2027/`. Under
+`site/releases/2027/windows/`, deploy `VCMI-WorldNine-x64-Setup.exe`,
+`VCMI-WorldNine-3D-x64-Setup.exe`, `WorldNine-Windows-source.tar.gz` and
+the Windows `SHA256SUMS`. The older maps
 `site/maps/toroidal-world.vmap` and `site/maps/outcast-inspired-toroidal.vmap`
 also require separate deployment. Back up these assets before replacing the
 site and verify their checksums and map mod requirements after restoring them.

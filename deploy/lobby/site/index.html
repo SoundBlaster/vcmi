@@ -5,7 +5,7 @@
 	<meta name="viewport" content="width=device-width,initial-scale=1">
 	<meta name="theme-color" content="#071729">
 	<title>VCMI WorldNine — Heroes III without borders</title>
-	<meta name="description" content="Download WorldNine for Heroes III. Explore seamless maps in Classic 2D or Heroes3D on Mac, or get the earlier 2D preview for Windows.">
+	<meta name="description" content="Download WorldNine for Heroes III on Windows 10/11 x64 or Apple Silicon Mac. Explore seamless maps in Classic 2D or Heroes3D and generate neural maps offline.">
 	<link rel="alternate" hreflang="en" href="index.html">
 	<link rel="alternate" hreflang="ru" href="ru.html">
 	<link rel="stylesheet" href="midwinter.css">
@@ -50,6 +50,18 @@
 				</p>
 				<h1>A world<br><em>without edges</em></h1>
 				<p class="lead">In Heroes III, sail west and return from the east. Cross the northern ice to surprise a rival in the south.</p>
+				<h2 class="download-title">Download for Windows 10/11 · x64</h2>
+				<div class="downloads">
+					<a class="button" href="releases/2027/windows/VCMI-WorldNine-x64-Setup.exe" download>
+						<svg aria-hidden="true"><use href="#download"/></svg>
+						<span>Classic 2D <small>2D only · EXE</small></span>
+					</a>
+					<a class="button" href="releases/2027/windows/VCMI-WorldNine-3D-x64-Setup.exe" download>
+						<svg aria-hidden="true"><use href="#download"/></svg>
+						<span>Heroes3D <small>2D &amp; 3D · EXE</small></span>
+					</a>
+				</div>
+				<p class="note">Both installers are unsigned. They install for your account only, without administrator rights.</p>
 				<h2 class="download-title">Download for Mac · Apple Silicon</h2>
 				<div class="downloads">
 					<a class="button" href="releases/2027/VCMI-WorldNine-2D-macOS-arm64.dmg" download>
@@ -61,12 +73,11 @@
 						<span>Heroes3D <small>2D &amp; 3D · DMG</small></span>
 					</a>
 				</div>
-				<p class="note"><strong>Classic 2D</strong> is lighter and omits the 3D module. <strong>Heroes3D</strong> lets you choose 2D or 3D in the launcher. Both Mac builds generate maps offline.</p>
-				<a class="action windows" href="https://github.com/SoundBlaster/vcmi/releases/download/toroid-preview-da6c93a/VCMI-Toroidal-Preview-Windows-x64.zip"><svg aria-hidden="true"><use href="#download"/></svg>Download Windows x64 · 2D · da6c93a</a>
-				<p class="note">Experimental builds. Bring your own Heroes III game files. Both new Mac builds are signed with Developer ID and notarized by Apple. Open the DMG and drag the app to Applications.</p>
+				<p class="note">Both Mac apps are signed with Developer ID and notarized by Apple. Open the DMG and drag the app to Applications.</p>
+				<p class="note">These experimental builds require your own Heroes III files. <strong>Heroes3D</strong> lets you choose 2D or 3D in the launcher. All four builds include an <a href="#neural">offline neural map generator</a>.</p>
 			</div>
 			<figure class="viewer">
-				<figcaption>WorldNine · Fog of war off</figcaption>
+				<figcaption>WorldNine · Mac · Fog of war off</figcaption>
 				<div class="frame">
 					<div class="scene">
 						<img src="winter-3d.webp" width="1920" height="1248" alt="WorldNine adventure map in Heroes3D" fetchpriority="high">
@@ -87,14 +98,14 @@
 				<p class="note">108 × 108 · 8 players · Works without mods on Mac in both builds and the <a href="#archive">da6c93a preview</a>. <a href="#maps">Installation</a></p>
 			</figure>
 		</section>
-		<section class="chapter preview">
+		<section class="chapter preview" id="neural">
 			<div>
-				<p class="kicker">Neural maps · Mac</p>
+				<p class="kicker">Neural maps · Windows &amp; Mac</p>
 				<h2>One seed, one world</h2>
 				<p>We generated the map above with seed <code>20270027</code> and eight players.</p>
 			</div>
 			<div>
-				<p>In either Mac build, choose <strong>New Game → Single Scenario → Neural map</strong> and pick 2–8 players. The map generator runs on your computer, even without an internet connection.</p>
+				<p>In Classic 2D or Heroes3D, choose <strong>New Game → Single Scenario → Neural map</strong> and pick 2–8 players. The map generator runs on your computer, even without an internet connection.</p>
 			</div>
 		</section>
 		<section class="chapter" id="maps">
@@ -105,9 +116,10 @@
 				<p>Copy each downloaded <code>.vmap</code> into the VCMI Maps folder. Create the folder if needed.</p>
 				<dl>
 					<dt>macOS</dt><dd><code>~/Library/Application Support/vcmi/Maps/</code></dd>
-					<dt>Windows</dt><dd><code>%USERPROFILE%\Documents\My Games\vcmi\Maps\</code></dd>
+					<dt>Windows · Classic 2D &amp; Heroes3D</dt><dd><code>%LOCALAPPDATA%\VCMI WorldNine\Maps\</code></dd>
+					<dt>Windows · <a href="#archive">da6c93a preview</a></dt><dd>Open Documents and go to <code>My Games\vcmi\Maps\</code></dd>
 				</dl>
-				<p class="note">On Mac, press ⌘⇧G in Finder to enter the folder path.</p>
+				<p class="note">On Windows, paste the WorldNine path into the File Explorer address bar. On Mac, press ⌘⇧G in Finder to enter the folder path.</p>
 			</div>
 			<div>
 				<h3>Toroidal World</h3>
@@ -156,7 +168,13 @@
 			</div>
 			<div>
 				<h3>WorldNine source code</h3>
-				<p>Source archives and checksums for the two New Year builds for Mac.</p>
+				<p>Source code and checksums for the New Year builds.</p>
+				<h4>Windows · x64</h4>
+				<p class="files">
+					<a href="releases/2027/windows/WorldNine-Windows-source.tar.gz" download>Classic 2D &amp; Heroes3D · tar.gz</a>
+					<a href="releases/2027/windows/SHA256SUMS" download>SHA256SUMS</a>
+				</p>
+				<h4>Mac · Apple Silicon</h4>
 				<p class="files">
 					<a href="releases/2027/WorldNine-2D-source.tar.gz" download>Classic 2D · tar.gz</a>
 					<a href="releases/2027/WorldNine-3D-source.tar.gz" download>Heroes3D · tar.gz</a>

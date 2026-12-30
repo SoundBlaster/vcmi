@@ -146,7 +146,7 @@ h1 {
 :lang(ru) h1 { font-size: clamp(3.7rem, 6.6vw, 6.5rem); line-height: .96; }
 h1 em { color: var(--gold); }
 .lead { font-size: clamp(1rem, 1.25vw, 1.16rem); color: #d8e5e9; max-width: 42ch; }
-.download-title { margin: 2.1rem 0 .8rem; letter-spacing: .09em; }
+.download-title { margin: 1.5rem 0 .65rem; letter-spacing: .09em; }
 .downloads { display: flex; gap: .75rem; }
 .button {
 	flex: 1;
@@ -170,6 +170,7 @@ h1 em { color: var(--gold); }
 	box-shadow: inset 0 0 0 3px #174d4f35, 0 5px 24px #010c1b54;
 }
 .button:hover { filter: brightness(1.14); color: #101919; }
+.downloads + .note { margin-top: .55rem; }
 .button svg, .action svg { width: 21px; height: 21px; }
 .button small { display: block; font-size: .77rem; font-weight: 500; }
 .note, .hint, footer { font-size: .865rem; line-height: 1.6; }
@@ -294,6 +295,7 @@ button:hover, button[aria-pressed="true"] { border-color: var(--gold); color: va
 .chapter > * { min-width: 0; }
 h2 { font-size: clamp(2rem, 3.3vw, 3.25rem); line-height: 1.08; margin: .35em 0 .45em; }
 h3 { font-size: 1.85rem; line-height: 1.2; margin: 0 0 .6em; }
+h4 { margin: 1.3rem 0 .4rem; color: var(--ivory); }
 .action + h3 { margin-top: 1.4em; }
 strong, dt { color: var(--ivory); font-weight: 600; }
 code { color: #ffe0a6; font-size: .96em; overflow-wrap: anywhere; }
@@ -304,8 +306,8 @@ li { padding-left: .45em; }
 li + li { margin-top: 1rem; }
 li::marker { color: var(--gold); }
 .action { display: inline-flex; align-items: center; gap: .5em; margin-top: 1rem; font-weight: 600; }
-.windows { font-size: .94rem; }
 .files { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; margin-top: 1rem; }
+h4 + .files { margin-top: 0; }
 footer { padding: 2rem 0 3rem; gap: 1rem; border-top: 1px solid var(--line); }
 footer > a { flex: none; }
 
@@ -330,7 +332,6 @@ footer > a { flex: none; }
 	h1, :lang(ru) h1 { font-size: clamp(3.2rem, 12vw, 5rem); }
 	.lead, .note, .downloads { margin-inline: auto; }
 	.downloads { max-width: 440px; }
-	.download-title { margin-top: 1.5rem; }
 	.chapter { gap: 1.5rem; }
 	.chapter .kicker { justify-content: start; }
 	footer { align-items: start; flex-direction: column; }

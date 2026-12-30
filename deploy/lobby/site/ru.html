@@ -5,7 +5,7 @@
 	<meta name="viewport" content="width=device-width,initial-scale=1">
 	<meta name="theme-color" content="#071729">
 	<title>VCMI WorldNine — Герои III без границ</title>
-	<meta name="description" content="Скачайте WorldNine для Heroes III. Исследуйте карты без границ в Classic 2D или Heroes3D на Mac. Для Windows доступна ранняя 2D-сборка.">
+	<meta name="description" content="Скачайте WorldNine для Heroes III на Windows 10/11 x64 или Mac с Apple Silicon. Исследуйте карты без границ в Classic 2D или Heroes3D и создавайте нейрокарты офлайн.">
 	<link rel="alternate" hreflang="en" href="index.html">
 	<link rel="alternate" hreflang="ru" href="ru.html">
 	<link rel="stylesheet" href="midwinter.css">
@@ -50,6 +50,18 @@
 				</p>
 				<h1>Мир без<br><em>границ</em></h1>
 				<p class="lead">Плывите на запад в Heroes III и возвращайтесь с востока. Пересеките северные льды, чтобы застать соперника врасплох на юге.</p>
+				<h2 class="download-title">Скачать для Windows 10/11 · x64</h2>
+				<div class="downloads">
+					<a class="button" href="releases/2027/windows/VCMI-WorldNine-x64-Setup.exe" download>
+						<svg aria-hidden="true"><use href="#download"/></svg>
+						<span>Classic 2D <small>Только 2D · EXE</small></span>
+					</a>
+					<a class="button" href="releases/2027/windows/VCMI-WorldNine-3D-x64-Setup.exe" download>
+						<svg aria-hidden="true"><use href="#download"/></svg>
+						<span>Heroes3D <small>2D и 3D · EXE</small></span>
+					</a>
+				</div>
+				<p class="note">Оба установщика без цифровой подписи. Игра устанавливается для текущего пользователя без прав администратора.</p>
 				<h2 class="download-title">Скачать для Mac · Apple Silicon</h2>
 				<div class="downloads">
 					<a class="button" href="releases/2027/VCMI-WorldNine-2D-macOS-arm64.dmg" download>
@@ -61,12 +73,11 @@
 						<span>Heroes3D <small>2D и 3D · DMG</small></span>
 					</a>
 				</div>
-				<p class="note"><strong>Classic 2D</strong> легче и поставляется без модуля 3D. В <strong>Heroes3D</strong> можно выбрать 2D или 3D в лаунчере. Обе версии для Mac создают нейрокарты офлайн.</p>
-				<a class="action windows" href="https://github.com/SoundBlaster/vcmi/releases/download/toroid-preview-da6c93a/VCMI-Toroidal-Preview-Windows-x64.zip"><svg aria-hidden="true"><use href="#download"/></svg>Скачать Windows x64 · 2D · da6c93a</a>
-				<p class="note">Экспериментальные сборки. Нужны свои файлы Heroes III. Обе новые версии для Mac подписаны сертификатом Developer ID и прошли нотарификацию Apple. Откройте DMG и перетащите приложение в папку «Программы» (Applications).</p>
+				<p class="note">Обе версии для Mac подписаны сертификатом Developer ID и прошли нотарификацию Apple. Откройте DMG и перетащите приложение в папку «Программы».</p>
+				<p class="note">Для этих экспериментальных сборок нужны свои файлы Heroes III. В лаунчере <strong>Heroes3D</strong> можно выбрать 2D или 3D. Во все четыре сборки встроен <a href="#neural">офлайн-генератор нейрокарт</a>.</p>
 			</div>
 			<figure class="viewer">
-				<figcaption>WorldNine · Карта без тумана войны</figcaption>
+				<figcaption>WorldNine · Mac · Без тумана войны</figcaption>
 				<div class="frame">
 					<div class="scene">
 						<img src="winter-3d.webp" width="1920" height="1248" alt="Карта приключений WorldNine в Heroes3D" fetchpriority="high">
@@ -87,14 +98,14 @@
 				<p class="note">108 × 108 · 8 игроков · На Mac работает без модов в обеих версиях и в <a href="#archive">сборке da6c93a</a>. <a href="#maps">Установка</a></p>
 			</figure>
 		</section>
-		<section class="chapter preview">
+		<section class="chapter preview" id="neural">
 			<div>
-				<p class="kicker">Нейрокарты · Mac</p>
+				<p class="kicker">Нейрокарты · Windows и Mac</p>
 				<h2>Карта из одного зерна</h2>
 				<p>Чтобы создать карту на снимках выше, мы выбрали восемь игроков и указали зерно <code>20270027</code>.</p>
 			</div>
 			<div>
-				<p>В любой из двух новых сборок для Mac выберите <strong>Новая игра → Одиночный сценарий → Нейрокарта</strong> и укажите от 2 до 8 игроков. Генератор работает на вашем компьютере даже без интернета.</p>
+				<p>В Classic 2D или Heroes3D выберите <strong>Новая игра → Одиночный сценарий → Нейрокарта</strong> и укажите от 2 до 8 игроков. Генератор работает на вашем компьютере даже без интернета.</p>
 			</div>
 		</section>
 		<section class="chapter" id="maps">
@@ -105,9 +116,10 @@
 				<p>Скопируйте скачанный файл <code>.vmap</code> в папку карт VCMI. Если папки Maps ещё нет, создайте её.</p>
 				<dl>
 					<dt>macOS</dt><dd><code>~/Library/Application Support/vcmi/Maps/</code></dd>
-					<dt>Windows</dt><dd><code>%USERPROFILE%\Documents\My Games\vcmi\Maps\</code></dd>
+					<dt>Windows · Classic 2D и Heroes3D</dt><dd><code>%LOCALAPPDATA%\VCMI WorldNine\Maps\</code></dd>
+					<dt>Windows · <a href="#archive">сборка da6c93a</a></dt><dd>Откройте «Документы» и перейдите в <code>My Games\vcmi\Maps\</code></dd>
 				</dl>
-				<p class="note">На Mac нажмите ⌘⇧G в Finder и вставьте путь к папке.</p>
+				<p class="note">В Windows вставьте путь к папке WorldNine в адресную строку Проводника. На Mac нажмите ⌘⇧G в Finder и вставьте путь к папке.</p>
 			</div>
 			<div>
 				<h3>Toroidal World</h3>
@@ -156,7 +168,13 @@
 			</div>
 			<div>
 				<h3>Исходный код WorldNine</h3>
-				<p>Архивы исходного кода и контрольные суммы двух новогодних сборок для Mac.</p>
+				<p>Исходный код и контрольные суммы новогодних сборок.</p>
+				<h4>Windows · x64</h4>
+				<p class="files">
+					<a href="releases/2027/windows/WorldNine-Windows-source.tar.gz" download>Classic 2D и Heroes3D · tar.gz</a>
+					<a href="releases/2027/windows/SHA256SUMS" download>SHA256SUMS</a>
+				</p>
+				<h4>Mac · Apple Silicon</h4>
 				<p class="files">
 					<a href="releases/2027/WorldNine-2D-source.tar.gz" download>Classic 2D · tar.gz</a>
 					<a href="releases/2027/WorldNine-3D-source.tar.gz" download>Heroes3D · tar.gz</a>
