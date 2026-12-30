@@ -35,13 +35,15 @@ an open TCP port by itself is not an end-to-end test.
 
 ### Deployment inventory and recovery
 
-The landing page advertises preview `toroid-preview-da6c93a` for macOS arm64
-and Windows x64. These release binaries predate later commits such as the
-terrain painter layout; changes on the site do not update installed clients.
-The downloadable `.vmap` files are server assets, not tracked in this Git
-checkout. Back them up separately before replacing the site and verify their
-hashes and mod requirements. The original generated-world evidence and the
-different published World map are distinguished in
+The landing page offers WorldNine Classic 2D and Heroes3D for macOS arm64
+and retains preview `toroid-preview-da6c93a` for macOS arm64 and Windows x64.
+Deploy the two Mac disk images, their source archives and `SHA256SUMS`
+separately under `site/releases/2027/`. The older maps
+`site/maps/toroidal-world.vmap` and `site/maps/outcast-inspired-toroidal.vmap`
+also require separate deployment. Back up these assets before replacing the
+site and verify their checksums and map mod requirements after restoring them.
+Git tracks `site/maps/winter-20270027.vmap`. The original generated-world
+evidence and the different published World map are distinguished in
 [`world-map-from-picture-2026-11-22.md`](../../specs/toroidal-map/evidence/world-map-from-picture-2026-11-22.md).
 
 The `/heroes3` route is part of Platform `main` since commit
