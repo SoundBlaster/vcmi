@@ -19,7 +19,7 @@ permissions:
 jobs:
   build:
     name: Windows x64 / ${{ matrix.edition }}
-    runs-on: windows-2025
+    runs-on: windows-2025-vs2026
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -45,6 +45,27 @@ jobs:
         shell: bash
         run: bash CI/worldnine/prepare-hd2d.sh
 
+      - name: Locate Visual Studio and ensure MSVC v142 is available
+        shell: pwsh
+        run: |
+          $installerDir = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $vs = & "$installerDir\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -format json | ConvertFrom-Json
+          if (!$vs) { throw 'Visual Studio with MSBuild is missing' }
+          $root = $vs.installationPath
+          $major = ([version]$vs.installationVersion).Major
+          "MSBUILD_VS_VERSION=$major" >> $env:GITHUB_ENV
+          "VSROOT=$root" >> $env:GITHUB_ENV
+          $compiler = "$root\VC\Tools\MSVC\14.29.*\bin\Hostx64\x64\cl.exe"
+          if (!(Test-Path $compiler)) {
+            $options = @('modify','--installPath',"`"$root`"",'--add','Microsoft.VisualStudio.Component.VC.v142.x86.x64','--quiet','--norestart')
+            $result = Start-Process "$installerDir\setup.exe" -ArgumentList $options -Wait -PassThru
+            if ($result.ExitCode -notin 0,3010) { throw "MSVC installation failed with $($result.ExitCode)" }
+          }
+          if (!(Test-Path $compiler) -or !(Test-Path "$root\VC\Auxiliary\Build\vcvars64.bat")) {
+            throw "Missing x64 MSVC 14.29 or vcvars64.bat under $root"
+          }
+          Write-Output "Visual Studio $major at $root with x64 MSVC 14.29"
+
       - name: Restore Windows x64 Conan binaries
         shell: bash
         run: |
@@ -58,7 +79,7 @@ jobs:
           conan install . --output-folder=conan-generated --build=never \
             --profile=dependencies/conan_profiles/msvc-x64 \
             --conf=tools.cmake.cmaketoolchain:generator=Ninja \
-            --conf=tools.microsoft.msbuild:vs_version=17 \
+            --conf="tools.microsoft.msbuild:vs_version=$MSBUILD_VS_VERSION" \
             -s "&:build_type=RelWithDebInfo" -o "&:target_pre_windows10=True"
           sed 's#/[^/]*$##' conan-generated/_runtime_libs.txt | sort -u >> "$GITHUB_PATH"
 
@@ -77,13 +98,11 @@ jobs:
         env:
           CL: /constexpr:steps5000000
         run: |
-          "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -property installationPath > "%RUNNER_TEMP%\vsroot.txt"
-          set /p VSROOT=<"%RUNNER_TEMP%\vsroot.txt" || exit /b 1
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.29 || exit /b 1
           where cl || exit /b 1
           cl /nologo /std:c++20 /EHsc /utf-8 /O2 tools\region_transformer\probe.cpp /Feregion_probe.exe || exit /b 1
           cmake --preset %PRESET% ^
-            -DENABLE_CCACHE=OFF -DCMAKE_C_COMPILER_LAUNCHER= -DCMAKE_CXX_COMPILER_LAUNCHER= ^
+            -DENABLE_PCH=ON -DENABLE_CCACHE=OFF -DCMAKE_C_COMPILER_LAUNCHER= -DCMAKE_CXX_COMPILER_LAUNCHER= ^
             -DENABLE_STRICT_COMPILATION=OFF -DENABLE_TEST=OFF -DENABLE_DISCORD=OFF -DENABLE_MMAI=OFF ^
             -DENABLE_EDITOR=OFF -DENABLE_CLIENT=ON -DENABLE_SERVER=ON -DENABLE_LAUNCHER=ON -DENABLE_INNOEXTRACT=ON ^
             -DENABLE_SDL3=ON -DENABLE_HD2D=%RENDERER% -DWORLDNINE_DEFAULT_HEROES3D=${{ matrix.edition == 'Heroes3D' && 'ON' || 'OFF' }} || exit /b 1
