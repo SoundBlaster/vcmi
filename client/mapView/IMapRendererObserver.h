@@ -31,6 +31,7 @@ public:
 	virtual void onObjectFadeOut(const CGObjectInstance * obj, const PlayerColor & initiator) = 0;
 
 	/// Adds object to map instantly, with no animation
+	virtual void onTerrainChanged(const std::set<int3> &) {}
 	virtual void onObjectInstantAdd(const CGObjectInstance * obj, const PlayerColor & initiator) = 0;
 
 	/// Removes object from map instantly, with no animation

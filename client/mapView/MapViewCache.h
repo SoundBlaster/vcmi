@@ -110,6 +110,8 @@ public:
 	MapViewCache(const std::shared_ptr<MapViewModel> & model, bool useGpuLayer);
 	~MapViewCache();
 
+	void invalidateTerrain(const std::set<int3> & tiles);
+
 	/// invalidates cache of specified object
 	void invalidate(const std::shared_ptr<IMapRendererContext> & context, const ObjectInstanceID & object);
 

@@ -1155,6 +1155,7 @@ HeroMovementResult AIGateway::moveHeroToTile(const int3 dst, const HeroPtr & her
 	// a reply sent earlier, e.g. to a level-up, may open another question on the server,
 	// which would reject the movement
 	waitTillFree();
+	nullkiller->makingTurnInterruption.interruptionPoint();
 
 	if(!heroPtr.isVerified())
 		throw cannotFulfillGoalException("Hero was lost!");
@@ -1173,6 +1174,7 @@ HeroMovementResult AIGateway::moveHeroToTile(const int3 dst, const HeroPtr & her
 	auto afterMovementCheck = [&]() -> void
 	{
 		waitTillFree(); //movement may cause battle or blocking dialog
+		nullkiller->makingTurnInterruption.interruptionPoint();
 		if(!heroPtr.isVerified())
 		{
 			lostHero(heroPtr);

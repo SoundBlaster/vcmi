@@ -113,6 +113,11 @@ bool CMarketWindow::holdsGarrison(const CArmedInstance * army)
 
 void CMarketWindow::createChangeModeButtons(EMarketMode currentMode, const IMarket * market, const CGHeroInstance * hero)
 {
+	if(currentMode == EMarketMode::RESOURCE_RESOURCE && marketWidget->isGuestMarket())
+	{
+		changeModeButtons.clear();
+		return;
+	}
 	auto isButtonVisible = [currentMode, market, hero](EMarketMode modeButton) -> bool
 	{
 		if(currentMode == modeButton)

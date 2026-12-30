@@ -10,6 +10,8 @@
 #include "StdInc.h"
 #include "MapTopology.h"
 #include "CMap.h"
+#include "GeneratedMapState.h"
+#include "RegionalTerrain.h"
 
 #include "CMapEditManager.h"
 #include "CMapOperation.h"
@@ -1088,6 +1090,115 @@ void CMap::initTerrain()
 {
 	terrain = MapTilesStorage<TerrainTile>(int3(width, height, levels()));
 	guardingCreaturePositions = MapTilesStorage<int3>(int3(width, height, levels()));
+}
+
+std::set<int3> GeneratedMapState::viewNeighborhood(const CMap & map, const GeneratedTerrain & pack)
+{
+	std::set<int3> positions;
+	// An empty publication refreshes the visuals of an existing saved world.
+	if(pack.cells.empty())
+	{
+		for(int y=0; y<map.height; ++y)
+			for(int x=0; x<map.width; ++x)
+				if(token(map,int3(x,y,0)) >= 0) positions.emplace(x,y,0);
+		return positions;
+	}
+	// Some editor patterns look up another pattern one tile away.
+	for(const auto & cell : pack.cells)
+		for(int dy = -2; dy <= 2; ++dy)
+			for(int dx = -2; dx <= 2; ++dx)
+			{
+				const int3 pos = cell.pos + int3(dx, dy, 0);
+				if(map.isInTheMap(pos))
+					positions.insert(pos);
+			}
+	std::erase_if(positions, [&](const int3 & pos){ return token(map,pos) < 0; });
+	return positions;
+}
+
+uint64_t GeneratedMapState::viewQuarters(const CMap & map, const int3 & pos)
+{
+	const auto & node = map.getScriptVariables().get("vcmi.generatedTerrainViews",pos.toString());
+	return node.isNull() ? 0 : static_cast<uint64_t>(node.Integer());
+}
+
+void GeneratedMapState::setViewQuarters(CMap & map, const int3 & pos, uint64_t quarters)
+{
+	if(quarters || viewQuarters(map,pos))
+		map.getScriptVariables().set("vcmi.generatedTerrainViews",pos.toString(),JsonNode(static_cast<int64_t>(quarters)));
+}
+
+bool GeneratedMapState::enabled(const CMap & map)
+{
+	return map.getScriptVariables().has(scope,"seed");
+}
+
+int GeneratedMapState::seed(const CMap & map)
+{
+	return static_cast<int>(map.getScriptVariables().get(scope,"seed").Integer());
+}
+
+void GeneratedMapState::setSeed(CMap & map, int value)
+{
+	map.getScriptVariables().set(scope,"seed",JsonNode(value));
+}
+
+bool GeneratedMapState::regionsEnabled(const CMap & map)
+{
+	return map.getScriptVariables().get(scope, "regions").Bool();
+}
+
+bool GeneratedMapState::toroidalTerrainEnabled(const CMap & map)
+{
+	return map.getScriptVariables().get(scope, RegionalTerrain::toroidalKey).Bool();
+}
+
+bool GeneratedMapState::expeditionsEnabled(const CMap & map)
+{
+	return map.getScriptVariables().get(scope, RegionalTerrain::expeditionsKey).Bool();
+}
+
+const JsonNode & GeneratedMapState::regionalTerrain(const CMap & map)
+{
+	const auto & plan = map.getScriptVariables().get(scope, RegionalTerrain::key);
+	if(!plan.isNull() && (!plan.isString() || plan.String().empty()))
+		throw std::runtime_error("Invalid regionalTerrainV1 in generated map state");
+	return plan;
+}
+
+std::optional<bool> GeneratedMapState::routeTownEnabled(const CMap & map)
+{
+	const auto & value = map.getScriptVariables().get(scope, routeTownKey);
+	return value.isNull() ? std::nullopt : std::optional(value.Bool());
+}
+
+bool GeneratedMapState::approachReserved(const CMap & map, const int3 & pos)
+{
+	return map.getScriptVariables().has(approachScope, pos.toString());
+}
+
+int GeneratedMapState::foundationTerrain(const CMap & map, const int3 & pos)
+{
+	const auto & value = map.getScriptVariables().get(foundationScope, pos.toString());
+	return value.isNull() ? -2 : static_cast<int>(value.Integer());
+}
+
+void GeneratedMapState::enableRegions(CMap & map)
+{
+	map.getScriptVariables().set(scope, "regions", JsonNode(true));
+}
+
+void GeneratedMapState::recordCell(CMap & map, const GeneratedCell & cell)
+{
+	map.getScriptVariables().set(scope,cell.pos.toString(),JsonNode(cell.land | (cell.modelRoadMask()<<4) | (cell.mark<<8)));
+}
+
+int GeneratedMapState::token(const CMap & map, const int3 & p)
+{
+	if(!map.isInTheMap(p))
+		return -1;
+	const auto & node = map.getScriptVariables().get(scope,p.toString());
+	return node.isNull() ? -1 : static_cast<int>(node.Integer());
 }
 
 void CMap::addLevel(const MapLayerId & layerType)

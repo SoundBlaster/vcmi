@@ -42,6 +42,8 @@
 #include "../../lib/mapping/ObstacleProxy.h"
 #include "../../lib/mapping/MapFormatH3M.h"
 #include "../../lib/mapping/MapFormatJson.h"
+#include "../../lib/mapping/GeneratedMapState.h"
+#include "../../lib/mapping/TownDiplomacy.h"
 #include "../../lib/mapping/TerrainTile.h"
 #include "../../lib/modding/IdentifierResolver.h"
 #include "../../lib/modding/CModHandler.h"
@@ -69,6 +71,7 @@
 #include "../../server/activities/MapActivities.h"
 #include "../../server/activities/ActivityProcessor.h"
 #include "../../server/processors/TurnOrderProcessor.h"
+#include "../../server/processors/RegionalLayout.h"
 #include "../mock/GameHandlerTestServer.h"
 
 #include "../JsonComparer.h"
@@ -696,6 +699,238 @@ TEST(MapFormat, GameSettingsOverridesSurviveVmapRoundTrip)
 		EXPECT_EQ(reloaded->getSettings().getInteger(EGameSettings::HEROES_PER_PLAYER_TOTAL_CAP), 1);
 		EXPECT_TRUE(actualHeader["gameSettings"]["towns"].isNull());
 	}
+}
+
+TEST(MapFormat, TownDiplomacyIsOptInAndSurvivesVmapRoundTrip)
+{
+	const std::string path = "test/TerrainTest/";
+	JsonNode header(JsonPath::builtin(path + CMapFormatJson::HEADER_FILE_NAME));
+	const JsonNode objects(JsonPath::builtin(path + CMapFormatJson::OBJECTS_FILE_NAME));
+	const JsonNode surface(JsonPath::builtin(path + "surface_terrain.json"));
+	const JsonNode underground(JsonPath::builtin(path + "underground_terrain.json"));
+	auto original = loadOriginal(header, objects, surface, underground);
+	EXPECT_FALSE(TownDiplomacy::enabled(*original));
+	header[TownDiplomacy::key]["independentPlayers"].Vector().emplace_back("blue");
+	original = loadOriginal(header, objects, surface, underground);
+	EXPECT_TRUE(TownDiplomacy::independent(*original, PlayerColor(1)));
+	EXPECT_FALSE(TownDiplomacy::independent(*original, PlayerColor(0)));
+	CMemoryBuffer buffer;
+	JsonNode actualHeader, actualObjects, actualSurface, actualUnderground;
+	loadActual(&buffer, original, actualHeader, actualObjects, actualSurface, actualUnderground);
+	auto reloaded = loadOriginal(actualHeader, actualObjects, actualSurface, actualUnderground);
+	EXPECT_TRUE(TownDiplomacy::enabled(*reloaded));
+	EXPECT_TRUE(TownDiplomacy::independent(*reloaded, PlayerColor(1)));
+	header[TownDiplomacy::key]["independentPlayers"].Vector().emplace_back("white");
+	EXPECT_THROW(loadOriginal(header, objects, surface, underground), std::runtime_error);
+}
+
+TEST(MapFormat, RegionalTerrainRoundTripsAndRejectsInvalidPlans)
+{
+	const std::string path = "test/TerrainTest/";
+	JsonNode header(JsonPath::builtin(path + CMapFormatJson::HEADER_FILE_NAME));
+	const JsonNode objects(JsonPath::builtin(path + CMapFormatJson::OBJECTS_FILE_NAME));
+	header["mapLevels"].Struct().erase("underground");
+	header["mapLevels"]["surface"]["width"].Integer() = 108;
+	header["mapLevels"]["surface"]["height"].Integer() = 108;
+	header["Generate"].Bool() = true;
+	header["generationSeed"].Integer() = 71;
+	auto & value = header[RegionalTerrain::key];
+	std::string plan;
+	for(int i = 0; i < RegionalTerrain::side * RegionalTerrain::side; ++i)
+		plan += i % 2 ? "gr" : "sn";
+	value.String() = plan;
+	EXPECT_THROW(loadOriginal(header, objects, {}, {}), std::runtime_error);
+	header["GenerateRegions"].Bool() = true;
+	value.String() = "gr";
+	EXPECT_THROW(loadOriginal(header, objects, {}, {}), std::runtime_error);
+	value.String() = "wt" + plan.substr(2);
+	EXPECT_THROW(loadOriginal(header, objects, {}, {}), std::runtime_error);
+	value.String() = plan;
+	const auto original = loadOriginal(header, objects, {}, {});
+	EXPECT_FALSE(GeneratedMapState::expeditionsEnabled(*original));
+	EXPECT_FALSE(GeneratedMapState::toroidalTerrainEnabled(*original));
+	header[RegionalTerrain::toroidalKey] = JsonNode("enabled");
+	EXPECT_THROW(loadOriginal(header, objects, {}, {}), std::runtime_error);
+	header[RegionalTerrain::toroidalKey] = JsonNode(true);
+	header[RegionalTerrain::key] = JsonNode();
+	EXPECT_THROW(loadOriginal(header, objects, {}, {}), std::runtime_error);
+	header[RegionalTerrain::key].String() = plan;
+	header[RegionalTerrain::expeditionsKey] = JsonNode("enabled");
+	EXPECT_THROW(loadOriginal(header, objects, {}, {}), std::runtime_error);
+	header[RegionalTerrain::expeditionsKey] = JsonNode(true);
+	header[RegionalTerrain::key] = JsonNode();
+	EXPECT_THROW(loadOriginal(header, objects, {}, {}), std::runtime_error);
+	header[RegionalTerrain::key].String() = plan;
+	const auto map = loadOriginal(header, objects, {}, {});
+	CMemoryBuffer buffer;
+	{
+		CMapSaverJson saver(&buffer);
+		saver.saveMap(map);
+	}
+	buffer.seek(0);
+	EditorCallback callback(nullptr);
+	CMapLoaderJson loader(&buffer);
+	const auto restored = loader.loadMap(&callback);
+	EXPECT_EQ(GeneratedMapState::seed(*restored), 71);
+	EXPECT_EQ(GeneratedMapState::regionalTerrain(*restored).String(), plan);
+	EXPECT_TRUE(GeneratedMapState::expeditionsEnabled(*restored));
+	EXPECT_TRUE(GeneratedMapState::toroidalTerrainEnabled(*restored));
+}
+
+TEST(RegionalLayout, ToroidalTerrainAndRoadsCrossBothAxes)
+{
+	std::string plan;
+	for(int i = 0; i < RegionalTerrain::side * RegionalTerrain::side; ++i)
+		plan += i % RegionalTerrain::side < 6 ? "gr" : "sn";
+	for(int side : {72, 108, 125, 144})
+	{
+		const MapTopology torus(side, side, 1, true);
+		const RegionalExploration::Layout world(side, side, 52100039, true, plan, true);
+		const auto distances = world.roadDistances(int3(side / 2, side / 2, 0), side * side);
+		ASSERT_EQ(distances.size(), world.routes().size());
+		bool horizontal = false, vertical = false;
+		for(const auto & [pos, mask] : world.routes())
+		{
+			EXPECT_NE(world.terrain(pos), RegionalExploration::water);
+			EXPECT_FALSE(world.townSite(pos));
+			for(size_t i = 0; i < RegionalExploration::directions.size(); ++i)
+				if(mask & (1 << i))
+				{
+					const auto next = torus.canonicalize(pos + RegionalExploration::directions.at(i));
+					ASSERT_TRUE(next);
+					EXPECT_NE(world.road(*next) & (1 << ((i + 2) % 4)), 0);
+					horizontal |= std::abs(next->x - pos.x) == side - 1;
+					vertical |= std::abs(next->y - pos.y) == side - 1;
+				}
+		}
+		EXPECT_TRUE(horizontal);
+		EXPECT_TRUE(vertical);
+		bool boundaryMoves = false;
+		for(int i = 0; i < side; ++i)
+		{
+			EXPECT_EQ(world.riverX(i), world.riverX(i + side));
+			EXPECT_EQ(world.preferredLand(int3(i, -1, 0)), world.preferredLand(int3(i, side - 1, 0)));
+			EXPECT_EQ(world.preferredLand(int3(side, i, 0)), world.preferredLand(int3(0, i, 0)));
+			boundaryMoves |= world.preferredLand(int3(0, i, 0)) == 3 || world.preferredLand(int3(side - 1, i, 0)) == 1;
+		}
+		EXPECT_TRUE(boundaryMoves);
+	}
+}
+
+TEST(RegionalLayout, PeriodicRiverHasConnectedBanksAndShortFords)
+{
+	using namespace RegionalExploration;
+	std::string plan;
+	for(int i = 0; i < RegionalTerrain::side * RegionalTerrain::side; ++i)
+		plan += i < 72 ? "sn" : "gr";
+	for(int side : {72, 108, 125, 144, 252})
+	{
+		SCOPED_TRACE(side);
+		int west = side, east = 0;
+		for(uint32_t seed = 1; seed <= 16; ++seed)
+		{
+			SCOPED_TRACE(seed);
+			const Layout world(side, side, seed, true, plan, true);
+			const int3 start(side / 2, side / 2, 0);
+			const auto distances = world.roadDistances(start, side * side);
+			ASSERT_EQ(distances.size(), world.routes().size());
+			ASSERT_TRUE(world.destinationTown());
+			EXPECT_TRUE(distances.count(*world.destinationTown() + int3(0, 1, 0)));
+			for(int dx = -5; dx <= 5; ++dx)
+				for(int dy = -5; dy <= 0; ++dy)
+					EXPECT_NE(world.terrain(*world.destinationTown() + int3(dx, dy, 0)), water);
+			for(const auto & [pos, kind] : world.objectives())
+				EXPECT_NE(world.terrain(pos), water);
+
+			std::vector<int3> crossings;
+			for(int y = 0; y < side; ++y)
+			{
+				const int x = world.riverX(y);
+				EXPECT_LE(std::abs(x - world.riverX(y - 1)), 1);
+				const int3 center(x, y, 0);
+				if(!world.road(center))
+				{
+					EXPECT_EQ(world.terrain(center), water);
+					continue;
+				}
+				west = std::min(west, x);
+				east = std::max(east, x);
+				crossings.push_back(center);
+				for(const int offset : {-1, 1})
+					EXPECT_EQ(world.terrain(center + int3(0, offset, 0)), water);
+			}
+			EXPECT_EQ(crossings, world.crossings());
+			ASSERT_EQ(crossings.size(), side / districtSide + 1);
+			for(const auto & [pos, mask] : world.routes())
+			{
+				ASSERT_NE(world.terrain(pos), water);
+				if(world.terrain(pos) == sand)
+				{
+					EXPECT_EQ(mask, (1 << 1) | (1 << 3));
+					EXPECT_LE(std::abs(pos.x - world.riverX(pos.y)), 3);
+					EXPECT_TRUE(world.road(int3(world.riverX(pos.y), pos.y, 0)));
+				}
+			}
+		}
+		EXPECT_GE(east - west, side / 5);
+	}
+}
+
+TEST(RegionalLayout, RiverCanBeBypassedOnTheEastBank)
+{
+	std::string plan;
+	for(int i = 0; i < RegionalTerrain::side * RegionalTerrain::side; ++i)
+		plan += i < 72 ? "sn" : "gr";
+	const RegionalExploration::Layout world(108, 108, 52100039, true, plan);
+	std::set<int3> reached;
+	std::vector<int3> queue;
+	for(const auto & [pos, mask] : world.routes())
+		if(pos.x > world.riverX(pos.y) && std::abs(pos.y - 54) < 3)
+		{
+			reached.insert(pos);
+			queue.push_back(pos);
+		}
+	for(size_t i = 0; i < queue.size(); ++i)
+	{
+		const auto pos = queue.at(i);
+		for(size_t j = 0; j < RegionalExploration::directions.size(); ++j)
+		{
+			const auto next = pos + RegionalExploration::directions.at(j);
+			if((world.road(pos) & (1 << j)) && next.x > world.riverX(next.y) && reached.insert(next).second)
+				queue.push_back(next);
+		}
+	}
+	EXPECT_TRUE(std::any_of(reached.begin(), reached.end(), [](const int3 & p){ return p.y <= 24 || p.y >= 84; }));
+}
+
+TEST(RegionalLayout, InterregionalRoadsPreserveAccessAndObjectives)
+{
+	std::string plan;
+	for(int i = 0; i < RegionalTerrain::side * RegionalTerrain::side; ++i)
+		plan += i < 72 ? "sn" : "gr";
+	for(const int side : {72, 108, 144, 252})
+		for(uint32_t seed = 1; seed <= 32; ++seed)
+		{
+			SCOPED_TRACE(side);
+			SCOPED_TRACE(seed);
+			const RegionalExploration::Layout original(side, side, seed, true, {});
+			const RegionalExploration::Layout world(side, side, seed, true, plan);
+			const int3 start(side / 2, side / 2, 0);
+			EXPECT_EQ(original.objectives(), world.objectives());
+			EXPECT_EQ(original.destinationTown(), world.destinationTown());
+			const auto distances = world.roadDistances(start, side * side);
+			ASSERT_EQ(distances.size(), world.routes().size());
+			for(const auto & [pos, mask] : world.routes())
+			{
+				ASSERT_TRUE(pos.x >= 0 && pos.y >= 0 && pos.x < side && pos.y < side);
+				EXPECT_NE(world.terrain(pos), RegionalExploration::water);
+				EXPECT_FALSE(world.townSite(pos));
+				EXPECT_EQ(world.encounter(pos), RegionalExploration::Encounter::None);
+				for(size_t i = 0; i < RegionalExploration::directions.size(); ++i)
+					if(mask & (1 << i))
+						ASSERT_NE(world.road(pos + RegionalExploration::directions.at(i)) & (1 << ((i + 2) % 4)), 0);
+			}
+		}
 }
 
 TEST(MapFormat, ToroidalTopologyRoundTripsAndRequiresNewFormat)

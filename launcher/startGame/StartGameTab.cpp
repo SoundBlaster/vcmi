@@ -49,6 +49,16 @@ StartGameTab::StartGameTab(QWidget * parent)
 	ui->buttonGameStart->setIcon(QIcon{":/icons/menu-game.png"});
 	ui->buttonGameEditor->setIcon(QIcon{":/icons/menu-editor.png"});
 
+#ifdef ENABLE_HD2D
+	connect(ui->comboBoxGraphics, QOverload<int>::of(&QComboBox::activated), this, [](int index)
+	{
+		Settings graphics = settings.write["video"]["graphics3D"];
+		graphics->Bool() = index == 1;
+	});
+#else
+	ui->comboBoxGraphics->hide();
+#endif
+
 	refreshState();
 
 	ui->buttonGameResume->setVisible(false); // TODO: implement
@@ -104,6 +114,10 @@ StartGameTab::~StartGameTab()
 void StartGameTab::refreshState()
 {
 	bool demoActive = CModListView::isDemoDataPresent();
+
+#ifdef ENABLE_HD2D
+	ui->comboBoxGraphics->setCurrentIndex(settings["video"]["graphics3D"].Bool() ? 1 : 0);
+#endif
 
 	refreshGameData();
 	refreshUpdateStatus();

@@ -37,6 +37,7 @@ std::string Activity::typeName() const
 		case ActivityType::TownSelection:          return "TownSelection";
 		case ActivityType::ScriptDialog:           return "ScriptDialog";
 		case ActivityType::LuaScript:              return "LuaScript";
+		case ActivityType::TownGate:               return "TownGate";
 		default:                                return "Unknown";
 	}
 }

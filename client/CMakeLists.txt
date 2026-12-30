@@ -58,6 +58,7 @@ set(vcmiclientcommon_SRCS
 	lobby/ExtraOptionsTab.cpp
 	lobby/OptionsTab.cpp
 	lobby/OptionsTabBase.cpp
+	lobby/NeuralMapWindow.cpp
 	lobby/RandomMapTab.cpp
 	lobby/SelectionTab.cpp
 
@@ -176,6 +177,7 @@ set(vcmiclientcommon_SRCS
 	windows/CreaturePurchaseCard.cpp
 	windows/GUIClasses.cpp
 	windows/InfoWindows.cpp
+	windows/TownDiplomacyWindow.cpp
 	windows/QuickRecruitmentWindow.cpp
 	windows/CHeroBackpackWindow.cpp
 	windows/CWindowWithArtifacts.cpp
@@ -277,6 +279,7 @@ set(vcmiclientcommon_HEADERS
 	lobby/ExtraOptionsTab.h
 	lobby/OptionsTab.h
 	lobby/OptionsTabBase.h
+	lobby/NeuralMapWindow.h
 	lobby/RandomMapTab.h
 	lobby/SelectionTab.h
 
@@ -457,6 +460,14 @@ if(IOS)
 	)
 endif()
 
+list(APPEND vcmiclientcommon_HEADERS hd2d/Hd2d.h hd2d/HdBattle.h hd2d/HdMenu.h)
+if(ENABLE_HD2D)
+	list(APPEND vcmiclientcommon_SRCS hd2d/Hd2d.cpp hd2d/HdBattle.cpp hd2d/HdMap.cpp hd2d/HdMenu.cpp hd2d/Pictures.cpp)
+	list(APPEND vcmiclientcommon_HEADERS hd2d/Pictures.h)
+else()
+	list(APPEND vcmiclientcommon_SRCS hd2d/Disabled.cpp)
+endif()
+
 assign_source_group(${vcmiclientcommon_SRCS} ${vcmiclientcommon_HEADERS})
 add_library(vcmiclientcommon STATIC ${vcmiclientcommon_SRCS} ${vcmiclientcommon_HEADERS})
 
@@ -475,6 +486,11 @@ elseif(IOS)
 endif()
 
 target_link_libraries(vcmiclientcommon PRIVATE vcmiservercommon)
+if(ENABLE_HD2D)
+	add_subdirectory(lib/hd2d)
+	vcmi_set_output_dir(hd2d "")
+	target_link_libraries(vcmiclientcommon PRIVATE hd2d)
+endif()
 
 target_link_libraries(vcmiclientcommon PUBLIC
 		vcmi ${VCMI_MEDIA_BACKEND}

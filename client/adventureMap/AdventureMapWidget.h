@@ -16,6 +16,8 @@ class CTownList;
 class CMinimap;
 class MapView;
 class CInfoBar;
+class CButton;
+class CAdventureMapOverlayWidget;
 class IImage;
 class AdventureMapShortcuts;
 enum class EAdventureState;
@@ -36,6 +38,10 @@ class AdventureMapWidget : public InterfaceObjectConfigurable
 	std::shared_ptr<CMinimap> minimap;
 	std::shared_ptr<MapView> mapView;
 	std::shared_ptr<CInfoBar> infoBar;
+	std::shared_ptr<CAdventureMapOverlayWidget> townDiplomacyOverlay;
+	std::shared_ptr<CIntObject> worldPanel;
+	std::shared_ptr<CButton> townDiplomacyButton;
+	std::string townDiplomacyLabel;
 
 	std::shared_ptr<AdventureMapShortcuts> shortcuts;
 
@@ -80,6 +86,7 @@ public:
 
 	void onMapViewMoved(const Rect & visibleArea, int mapLevel);
 	void updateActiveState();
+	void updateTownDiplomacyButton();
 };
 
 /// Small helper class that provides ownership for shared_ptr's of child elements

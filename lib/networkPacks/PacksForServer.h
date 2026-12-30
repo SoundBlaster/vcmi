@@ -15,6 +15,7 @@
 
 #include "../int3.h"
 #include "../battle/BattleAction.h"
+#include "../mapping/TownDiplomacy.h"
 
 struct DLL_LINKAGE GamePause : public CPackForServer
 {
@@ -699,6 +700,26 @@ struct DLL_LINKAGE QuestionAnswer : public CPackForServer
 		h & static_cast<CPackForServer &>(*this);
 		h & questionID;
 		h & reply;
+	}
+};
+
+struct DLL_LINKAGE TownGateAction : public CPackForServer
+{
+	TownDiplomacy::GateCommand command = TownDiplomacy::GateCommand::SetPolicy;
+	ObjectInstanceID town;
+	TownDiplomacy::GatePolicy policy = TownDiplomacy::GatePolicy::Invitation;
+	int32_t invitationID = 0;
+
+	void visitTyped(ICPackVisitor & visitor) override;
+
+	template<typename Handler>
+	void serialize(Handler & h)
+	{
+		h & static_cast<CPackForServer &>(*this);
+		h & command;
+		h & town;
+		h & policy;
+		h & invitationID;
 	}
 };
 

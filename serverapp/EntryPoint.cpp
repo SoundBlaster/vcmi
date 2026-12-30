@@ -368,6 +368,8 @@ static void handleCommandOptions(int argc, const char * argv[], boost::program_o
 	("translate-mod", boost::program_options::value<std::string>(), "Export translations for specified mod")
 	("export-lua-docs", boost::program_options::value<std::string>(), "Export Lua scripting API documentation to specified directory")
 	("port", boost::program_options::value<ui16>(), "port at which server will listen to connections from client")
+	("world-directory", boost::program_options::value<std::string>(), "resume the private WorldNine server from this directory")
+	("preview-world-day", boost::program_options::value<si64>(), "host the nine-player world on loopback with 5 to 3600 seconds per day")
 	("lobby", "start server in lobby mode in which server connects to a global lobby");
 
 	if(argc > 1)
@@ -379,6 +381,7 @@ static void handleCommandOptions(int argc, const char * argv[], boost::program_o
 		catch(boost::program_options::error & e)
 		{
 			std::cerr << "Failure during parsing command-line options:\n" << e.what() << std::endl;
+			exit(EXIT_FAILURE);
 		}
 	}
 
@@ -430,6 +433,21 @@ int main(int argc, const char * argv[])
 
 	boost::program_options::variables_map opts;
 	handleCommandOptions(argc, argv, opts);
+	if(opts.count("world-directory") && (!opts.count("preview-world-day") || opts["world-directory"].as<std::string>().empty()))
+	{
+		std::cerr << "--world-directory requires a directory and --preview-world-day" << std::endl;
+		return EXIT_FAILURE;
+	}
+	if(opts.count("preview-world-day"))
+	{
+		const auto day = opts["preview-world-day"].as<si64>();
+		if(day < 5 || day > 3600 || opts.count("lobby") || opts.count("run-by-client") || opts.count("dummy-run")
+			|| opts.count("creature-values") || opts.count("export-config") || opts.count("translate-mod") || opts.count("export-lua-docs"))
+		{
+			std::cerr << "--preview-world-day requires a standalone local server and 5 to 3600 seconds" << std::endl;
+			return EXIT_FAILURE;
+		}
+	}
 	initializeBaseFilesystem(false);
 	auto library = std::make_unique<GameLibrary>();
 	library->initializeFilesystem();
@@ -457,8 +475,28 @@ int main(int argc, const char * argv[])
 		if(opts.count("port"))
 			port = opts["port"].as<uint16_t>();
 
+		if(opts.count("preview-world-day"))
+		{
+			Settings session = settings.write["session"];
+			session["previewPeer"].Bool() = true;
+			session["previewWorldDay"].Integer() = opts["preview-world-day"].as<si64>();
+			if(opts.count("world-directory"))
+			{
+				session["worldDirectory"].String() = opts["world-directory"].as<std::string>();
+				session["testseed"].Integer() = 74501977;
+			}
+		}
+
 		CVCMIServer server(port, runByClient);
-		server.prepare(connectToLobby, true);
+		try
+		{
+			server.prepare(connectToLobby, true);
+		}
+		catch(const std::exception & error)
+		{
+			logGlobal->error("Server startup failed: %s", error.what());
+			return EXIT_FAILURE;
+		}
 		server.run();
 		// CVCMIServer destructor must be called here - before LIBRARY cleanup
 	}

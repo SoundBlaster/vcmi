@@ -43,6 +43,7 @@
 #include "../lib/GameLibrary.h"
 #include "../lib/campaign/CampaignState.h"
 #include "../lib/networkPacks/LobbyTopologyCapability.h"
+#include "../lib/networkPacks/SharedWorldOrder.h"
 #include "../lib/serializer/GameConnection.h"
 #include "../lib/texts/CGeneralTextHandler.h"
 
@@ -99,7 +100,7 @@ void ApplyOnLobbyHandlerNetPackVisitor::visitLobbyClientConnected(LobbyClientCon
 		{
 			handler.selectScenario(*handler.scenarioToStart);
 		}
-		else if(!settings["session"]["headless"].Bool())
+		else if(!settings["session"]["headless"].Bool() && !settings["session"]["previewGuest"].Bool())
 		{
 			if (ENGINE->windows().topWindow<CSimpleJoinScreen>())
 				ENGINE->windows().popWindows(1);
@@ -262,6 +263,19 @@ void ApplyOnLobbyHandlerNetPackVisitor::visitLobbyUpdateState(LobbyUpdateState &
 	handler.installLobbyTexts();
 	if(handler.scenarioToStart && handler.mi)
 	{
+		if(settings["session"]["previewPeer"].Bool())
+		{
+			const bool world = settings["session"]["previewWorldDay"].Integer() != 0;
+			if(handler.playerNames.size() < (world ? SharedWorld::playerCount : 2))
+				return;
+			SimturnsInfo simturns;
+			if(!world && !settings["session"]["previewSequential"].Bool())
+			{
+				simturns.requiredTurns = 2;
+				simturns.optionalTurns = 2;
+			}
+			handler.setSimturnsInfo(simturns);
+		}
 		// debug test games are played by AI only, so the player of this client leaves its color first
 		if(settings["session"]["onlyai"].Bool() && handler.myFirstColor() != PlayerColor::CANNOT_DETERMINE)
 		{

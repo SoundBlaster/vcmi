@@ -105,6 +105,8 @@ void CResDataBar::setPlayerColor(PlayerColor player)
 
 void CResDataBar::showPopupWindow(const Point & cursorPosition)
 {
+	if(GAME->interface() && GAME->interface()->worldNumber)
+		return;
 	if((cursorPosition.x - pos.x) > 600)
 		return;
 

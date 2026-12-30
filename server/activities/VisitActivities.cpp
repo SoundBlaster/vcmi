@@ -19,6 +19,7 @@
 #include "../../lib/networkPacks/PacksForClient.h"
 #include "../CGameHandler.h"
 #include "../processors/NewTurnProcessor.h"
+#include "../processors/SharedWorldPilot.h"
 #include "ActivityProcessor.h"
 
 #include <vcmi/scripting/MapEventDispatcher.h>
@@ -77,6 +78,9 @@ void MapObjectVisitActivity::startVisit()
 	hv.player = hero->tempOwner;
 	hv.starting = true;
 	gh->sendAndApply(hv);
+
+	if(gh->sharedWorld && gh->sharedWorld->beginOffer(*object, *hero))
+		return;
 
 	// The object continues from here. A dialog or battle that it starts is pushed on top
 	// of this routine, which resumes once that child is done.

@@ -75,6 +75,7 @@ public:
 	void clickPressed(const Point & cursorPosition) override; //call-in
 	void clickDouble(const Point & cursorPosition) override; //call-in
 	CSelectableComponent(ComponentType Type, ComponentSubType Sub, int Val, ESize imageSize=large, std::function<void()> OnSelect = nullptr);
+	CSelectableComponent(ComponentType type, ComponentSubType subtype, const std::string & subtitle);
 	CSelectableComponent(const Component & c, std::function<void()> OnSelect = nullptr);
 };
 

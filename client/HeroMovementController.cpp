@@ -431,6 +431,12 @@ void HeroMovementController::sendMovementRequest(const CGHeroInstance * h, const
 	assert(nextNode.turns == 0);
 	assert(currNode.coord == h->visitablePos());
 
+	if(GAME->interface()->worldNumber)
+	{
+		GAME->interface()->sendWorldOrder(nextNode.coord);
+		return;
+	}
+
 	if(nextNode.isTeleportAction())
 	{
 		stopMovementSound();

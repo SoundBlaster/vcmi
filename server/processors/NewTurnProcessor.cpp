@@ -34,6 +34,7 @@
 #include "../../lib/mapObjects/IOwnableObject.h"
 #include "../../lib/mapObjects/MiscObjects.h"
 #include "../../lib/mapping/CMap.h"
+#include "../../lib/mapping/TownDiplomacy.h"
 #include "../../lib/mapping/CCastleEvent.h"
 #include "../../lib/networkPacks/PacksForClient.h"
 #include "../../lib/networkPacks/StackLocation.h"
@@ -190,7 +191,7 @@ void NewTurnProcessor::onPlayerTurnEnded(PlayerColor which)
 	const auto * playerState = gameHandler->gameState().getPlayerState(which);
 	assert(playerState->status == EPlayerStatus::INGAME);
 
-	if (playerState->getTowns().empty())
+	if (playerState->getTowns().empty() && !TownDiplomacy::independent(gameHandler->gameState().getMap(), which))
 	{
 		DaysWithoutTown pack;
 		pack.player = which;

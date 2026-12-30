@@ -20,6 +20,8 @@
 #include "../CPlayerInterface.h"
 #include "../GameEngine.h"
 #include "../GameInstance.h"
+#include "../mapView/mapHandler.h"
+#include "../../lib/networkPacks/SharedWorldOrder.h"
 #include "../PlayerLocalState.h"
 
 #include "../gui/Shortcut.h"
@@ -65,6 +67,17 @@
 #include "../../lib/modding/IdentifierResolver.h"
 #include "../../lib/spells/CSpell.h"
 #include "wiki/WikiWindow.h"
+
+static const CGHeroInstance * townVisitor(const CGTownInstance * town)
+{
+	const auto * player = GAME->interface();
+	if(!player->worldNumber)
+		return town->getVisitingHero();
+	const auto & map = *GAME->map().getMap();
+	const auto * hero = player->cb->getHero(player->worldHero);
+	return hero && SharedWorld::townOwner(map, town->id) == player->worldNumber && SharedWorld::atGate(map, *hero, *town)
+		? hero : nullptr;
+}
 
 static bool useCompactCreatureBox()
 {
@@ -676,7 +689,7 @@ HeroSlots::HeroSlots(const CGTownInstance * Town, Point garrPos, Point visitPos,
 {
 	OBJECT_CONSTRUCTION;
 	garrisonedHero = std::make_shared<CHeroGSlot>(garrPos.x, garrPos.y, 0, town->getGarrisonHero(), this);
-	visitingHero = std::make_shared<CHeroGSlot>(visitPos.x, visitPos.y, 1, town->getVisitingHero(), this);
+	visitingHero = std::make_shared<CHeroGSlot>(visitPos.x, visitPos.y, 1, townVisitor(town), this);
 }
 
 HeroSlots::~HeroSlots() = default;
@@ -684,11 +697,13 @@ HeroSlots::~HeroSlots() = default;
 void HeroSlots::update()
 {
 	garrisonedHero->set(town->getGarrisonHero());
-	visitingHero->set(town->getVisitingHero());
+	visitingHero->set(townVisitor(town));
 }
 
 void HeroSlots::swapArmies()
 {
+	if(GAME->interface()->worldNumber)
+		return;
 	bool allow = true;
 
 	//moving hero out of town - check if it is allowed
@@ -1211,6 +1226,18 @@ void CCastleBuildings::enterFountain(const BuildingID & building, BuildingSubID:
 
 void CCastleBuildings::enterMagesGuild()
 {
+	if(GAME->interface()->worldNumber)
+	{
+		if(!townVisitor(town))
+		{
+			GAME->interface()->showInfoDialog(GAME->translator().translate("vcmi.world.guildGate"));
+			return;
+		}
+		GAME->interface()->cb->visitTownBuilding(town, BuildingID::MAGES_GUILD_1);
+		openMagesGuild();
+		return;
+	}
+
 	const CGHeroInstance *hero = getHero();
 
 	// hero doesn't have spellbok
@@ -1535,7 +1562,7 @@ CCastleInterface::CCastleInterface(const CGTownInstance * Town, const CGTownInst
 	center();
 	updateShadow();
 
-	garr = std::make_shared<CGarrisonInt>(Point(305, 387), 4, Point(0,96), town->getUpperArmy(), town->getVisitingHero());
+	garr = std::make_shared<CGarrisonInt>(Point(305, 387), 4, Point(0,96), town->getUpperArmy(), townVisitor(town));
 	garr->setRedrawParent(true);
 
 	heroes = std::make_shared<HeroSlots>(town, Point(241, 387), Point(241, 483), garr, true);
@@ -1600,7 +1627,7 @@ void CCastleInterface::updateArtifacts()
 void CCastleInterface::updateGarrisons()
 {
 	garr->setArmy(town->getUpperArmy(), EGarrisonType::UPPER);
-	garr->setArmy(town->getVisitingHero(), EGarrisonType::LOWER);
+	garr->setArmy(townVisitor(town), EGarrisonType::LOWER);
 	garr->recreateSlots();
 	heroes->update();
 
@@ -1609,7 +1636,7 @@ void CCastleInterface::updateGarrisons()
 
 bool CCastleInterface::holdsGarrison(const CArmedInstance * army)
 {
-	return army == town || army == town->getUpperArmy() || army == town->getVisitingHero();
+	return army == town || army == town->getUpperArmy() || army == townVisitor(town);
 }
 
 void CCastleInterface::close()
@@ -2363,6 +2390,12 @@ CMageGuildScreen::CMageGuildScreen(CCastleInterface * owner, const ImagePath & i
 	exit = std::make_shared<CButton>(Point(748, 556), AnimationPath::builtin("TPMAGE1.DEF"), CButton::tooltip(LIBRARY->generaltexth->allTexts[593]), [&](){ close(); }, EShortcut::GLOBAL_RETURN);
 
 	updateSpells(townId);
+	if(GAME->interface()->worldNumber)
+	{
+		const auto * hero = townVisitor(owner->town);
+		if(hero)
+			statusbar->write(GAME->translator().translate(hero->hasSpellbook() ? "vcmi.world.guildRest" : "vcmi.world.guildNoBook"));
+	}
 }
 
 void CMageGuildScreen::updateSpells(ObjectInstanceID tID)
@@ -2441,7 +2474,7 @@ CMageGuildScreen::Scroll::Scroll(Point position, const CSpell *Spell, ObjectInst
 void CMageGuildScreen::Scroll::clickPressed(const Point & cursorPosition)
 {
 	const CGTownInstance * town = GAME->interface()->cb->getTown(townId);
-	if(GAME->interface()->cb->getSettings().getBoolean(EGameSettings::TOWNS_SPELL_RESEARCH) && town->spellResearchAllowed)
+	if(!GAME->interface()->worldNumber && GAME->interface()->cb->getSettings().getBoolean(EGameSettings::TOWNS_SPELL_RESEARCH) && town->spellResearchAllowed)
 	{
 		int level = -1;
 		for(int i = 0; i < town->spells.size(); i++)

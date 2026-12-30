@@ -46,6 +46,7 @@
 #include "windows/GUIClasses.h"
 
 #include "../lib/CConfigHandler.h"
+#include "../lib/networkPacks/SharedWorldOrder.h"
 #include "../lib/GameLibrary.h"
 #include "../lib/texts/CGeneralTextHandler.h"
 #include "../lib/ConditionalWait.h"
@@ -212,7 +213,7 @@ void CServerHandler::startLocalServerAndConnect(bool connectToLobby)
 	// mobile apps can't spawn separate processes - only thread mode is available
 	serverRunner.reset(new ServerThreadRunner());
 #else
-	if (settings["server"]["useProcess"].Bool())
+	if (settings["server"]["useProcess"].Bool() && !settings["session"]["previewPeer"].Bool())
 		serverRunner.reset(new ServerProcessRunner());
 	else
 		serverRunner.reset(new ServerThreadRunner());
@@ -318,6 +319,23 @@ void CServerHandler::onConnectionEstablished(const NetworkConnectionPtr & netCon
 	{
 		// say hello to lobby to switch connection to proxy mode
 		getGlobalLobby().sendProxyConnectionLogin(netConnection);
+	}
+
+	if(settings["session"]["previewGuest"].Bool() && serverHostname == "127.0.0.1")
+	{
+		if(const char * path = std::getenv("VCMI_WORLD_TICKET_FILE"))
+		{
+			try
+			{
+				netConnection->sendPacket(SharedWorld::readTicket(path));
+			}
+			catch(const std::runtime_error & error)
+			{
+				logNetwork->error("World login failed: %s", error.what());
+				netConnection->close();
+				return;
+			}
+		}
 	}
 
 	logicConnection = std::make_shared<GameConnection>(netConnection);
@@ -993,11 +1011,23 @@ void CServerHandler::debugStartTest(std::string filename, bool save)
 		selection.type = ScenarioSelection::EType::MAP;
 	}
 	startScenarioAfterConnection(selection);
+	if(settings["session"]["previewPeer"].Bool())
+		loadMode = ELoadMode::MULTI;
 
 	if(settings["session"]["donotstartserver"].Bool())
-		connectToServer(getLocalHostname(), getLocalPort());
+	{
+		const bool worldPreview = settings["session"]["previewWorldDay"].Integer() > 0;
+		connectToServer(worldPreview ? "127.0.0.1" : getLocalHostname(), getLocalPort());
+	}
 	else
 		startLocalServerAndConnect(false);
+}
+
+void CServerHandler::debugJoinPreview(uint16_t port)
+{
+	resetStateForLobby(EStartMode::NEW_GAME, ESelectionScreen::newGame, EServerMode::LOCAL, {"Preview guest"});
+	loadMode = ELoadMode::MULTI;
+	connectToServer("127.0.0.1", port);
 }
 
 class ServerHandlerCPackVisitor : public ::ICPackVisitor

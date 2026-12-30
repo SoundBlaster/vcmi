@@ -1435,7 +1435,7 @@ struct DLL_LINKAGE CommanderLevelUp : public Question
 //Until sending reply player won't be allowed to take any actions
 struct DLL_LINKAGE BlockingDialog : public Question
 {
-	enum { ALLOW_CANCEL = 1, SELECTION = 2, SAFE_TO_AUTOACCEPT = 4 };
+	enum { ALLOW_CANCEL = 1, SELECTION = 2, SAFE_TO_AUTOACCEPT = 4, TOWN_GATE = 8 };
 	MetaString text;
 	std::vector<Component> components;
 	PlayerColor player;

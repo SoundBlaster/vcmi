@@ -18,17 +18,20 @@ CMemoryStream::CMemoryStream(const ui8 * data, si64 size) :
 
 si64 CMemoryStream::read(ui8 * data, si64 size)
 {
-	si64 toRead = std::min(this->size - tell(), size);
-	std::copy(this->data + position, this->data + position + toRead, data);
-	position += size;
+	const si64 toRead = std::min(this->size - position, size);
+	if(toRead <= 0)
+		return 0;
+	std::copy_n(this->data + position, toRead, data);
+	position += toRead;
 	return toRead;
 }
 
 si64 CMemoryStream::seek(si64 position)
 {
-	si64 origin = tell();
+	if(position < 0)
+		return -1;
 	this->position = std::min(position, size);
-	return tell() - origin;
+	return this->position;
 }
 
 si64 CMemoryStream::tell()
@@ -38,9 +41,9 @@ si64 CMemoryStream::tell()
 
 si64 CMemoryStream::skip(si64 delta)
 {
-	si64 origin = tell();
-	this->position += std::min(size - origin, delta);
-	return tell() - origin;
+	const si64 skipped = std::clamp(delta, -position, size - position);
+	position += skipped;
+	return skipped;
 }
 
 si64 CMemoryStream::getSize()

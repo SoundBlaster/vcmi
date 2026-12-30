@@ -16,6 +16,7 @@
 #include "SaveLocalState.h"
 #include "SetRewardableConfiguration.h"
 #include "SetScriptVariable.h"
+#include "GeneratedTerrain.h"
 #include "SetStackEffect.h"
 
 class ICPackVisitor
@@ -93,6 +94,7 @@ public:
 	virtual void visitInfoWindow(InfoWindow & pack) {}
 	virtual void visitSetObjectProperty(SetObjectProperty & pack) {}
 	virtual void visitSetScriptVariable(SetScriptVariable & pack) {}
+	virtual void visitGeneratedTerrain(GeneratedTerrain & pack) {}
 	virtual void visitSetQuestHint(SetQuestHint & pack) {}
 	virtual void visitDisableMapEvent(DisableMapEvent & pack) {}
 	virtual void visitChangeObjectVisitors(ChangeObjectVisitors & pack) {}
@@ -158,6 +160,7 @@ public:
 	virtual void visitHireHero(HireHero & pack) {}
 	virtual void visitBuildBoat(BuildBoat & pack) {}
 	virtual void visitQuestionAnswer(QuestionAnswer & pack) {}
+	virtual void visitTownGateAction(TownGateAction & pack) {}
 	virtual void visitMakeAction(MakeAction & pack) {}
 	virtual void visitDigWithHero(DigWithHero & pack) {}
 	virtual void visitCastAdvSpell(CastAdvSpell & pack) {}

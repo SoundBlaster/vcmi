@@ -279,6 +279,14 @@ target_include_directories(vcmilauncher
 	PUBLIC	${CMAKE_CURRENT_SOURCE_DIR}
 )
 target_compile_definitions(vcmilauncher PRIVATE VCMI_UPDATE_CHANNEL="${VCMI_UPDATE_CHANNEL}")
+if(ENABLE_HD2D)
+	target_compile_definitions(vcmilauncher PRIVATE ENABLE_HD2D)
+	option(WORLDNINE_DEFAULT_HEROES3D "Enable Heroes3D for new launcher profiles" OFF)
+	if(WORLDNINE_DEFAULT_HEROES3D)
+		target_compile_definitions(vcmilauncher PRIVATE WORLDNINE_DEFAULT_HEROES3D)
+	endif()
+endif()
+
 if(VCMI_FLATPAK)
 	target_compile_definitions(vcmilauncher PRIVATE VCMI_FLATPAK)
 endif()

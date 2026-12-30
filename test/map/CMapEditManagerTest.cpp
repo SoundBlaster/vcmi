@@ -16,6 +16,8 @@
 #include "../../lib/mapping/MapTopology.h"
 #include "../../lib/TerrainHandler.h"
 #include "../../lib/mapping/CMapEditManager.h"
+#include "../../lib/mapping/GeneratedMapState.h"
+#include "../../lib/mapping/CMapOperation.h"
 #include "../../lib/int3.h"
 #include "../../lib/CRandomGenerator.h"
 #include "../../lib/GameLibrary.h"
@@ -287,6 +289,104 @@ TEST(MapManager, RedrawingRiverReplacesOnlyRiverRotationFlags)
 		// An isolated river uses the unflipped fallback sprite.
 		EXPECT_EQ(tile.riverDir, 9);
 		EXPECT_EQ(tile.extTileFlags, 0b11110011) << "toroidal=" << toroidal;
+	}
+}
+
+TEST(MapManager, StreamedSingleTileLakeKeepsGameplayAndDrawsFourCoastCorners)
+{
+	CMap map(nullptr);
+	map.width = map.height = 12;
+	map.initTerrain();
+	GeneratedMapState::setSeed(map,42);
+	const int3 center(6,6,0);
+	const std::set<int3> centerOnly{center};
+	GeneratedCell c;
+	c.pos = center;
+	c.land = 8;
+	auto & lake = map.getTile(center);
+	lake.terrainType = ETerrainId::WATER;
+	lake.extTileFlags = 0xbc;
+	GeneratedMapState::recordCell(map,c);
+	CDrawTerrainOperation::refreshGeneratedViews(map,centerOnly);
+	// An unexplored neighbour must not create a fake coastline.
+	EXPECT_EQ(GeneratedMapState::viewQuarters(map,center),0u);
+	GeneratedTerrain rim;
+	for(const auto & delta : int3::getDirs())
+	{
+		c.pos = center + delta;
+		c.land = 1;
+		map.getTile(c.pos).terrainType = ETerrainId::GRASS;
+		GeneratedMapState::recordCell(map,c);
+		rim.cells.push_back(c);
+	}
+	const auto affected = GeneratedMapState::viewNeighborhood(map,rim);
+	ASSERT_TRUE(affected.count(center));
+	CDrawTerrainOperation::refreshGeneratedViews(map,affected);
+	const auto first = GeneratedMapState::viewQuarters(map,center);
+	ASSERT_NE(first,0u);
+	std::set<uint64_t> corners;
+	for(int q=0; q<4; ++q)
+		corners.insert(((first-1) >> (10*q)) & 1023);
+	EXPECT_GT(corners.size(),1u);
+	CDrawTerrainOperation::refreshGeneratedViews(map,affected);
+	EXPECT_EQ(GeneratedMapState::viewQuarters(map,center),first);
+	EXPECT_EQ(lake.getTerrainID(),ETerrainId::WATER);
+	EXPECT_EQ(lake.extTileFlags & 0xfc,0xbc);
+	EXPECT_EQ(GeneratedMapState::token(map,center),8);
+}
+
+TEST(MapManager, StreamedShoreKeepsNarrowInletConnectedToLake)
+{
+	// Actual day-five coast around (30,31). The cell above the center is
+	// the tip of the inlet. The lake continues to the right and below.
+	const std::array<std::string, 5> coast = {".....", "..~..", "..~~.", "~~~~~", "~~~~."};
+	for(int rotation = 0; rotation < 4; ++rotation)
+	{
+		SCOPED_TRACE(rotation);
+		CMap map(nullptr);
+		map.width = map.height = 12;
+		map.initTerrain();
+		GeneratedMapState::setSeed(map,42);
+		const int3 center(6,6,0);
+		auto rotate = [rotation](int x, int y)
+		{
+			for(int i = 0; i < rotation; ++i)
+				std::tie(x,y) = std::make_pair(-y,x);
+			return int3(x,y,0);
+		};
+		for(int y = -2; y <= 2; ++y)
+			for(int x = -2; x <= 2; ++x)
+			{
+				const bool water = coast[y+2][x+2] == '~';
+				GeneratedCell cell;
+				cell.pos = center + rotate(x,y);
+				cell.land = water ? 8 : 1;
+				map.getTile(cell.pos).terrainType = water ? ETerrainId::WATER : ETerrainId::GRASS;
+				GeneratedMapState::recordCell(map,cell);
+			}
+		CDrawTerrainOperation::refreshGeneratedViews(map,{center});
+		const auto quarters = GeneratedMapState::viewQuarters(map,center);
+		ASSERT_NE(quarters,0u) << "A single stock tile cannot represent this junction";
+		// The two halves of the shared edge need a side bank and an inset
+		// corner respectively. A convex corner would draw beach across it.
+		auto partAt = [&](int x, int y)
+		{
+			const int3 corner = rotate(x,y);
+			const int index = (corner.x > 0) + 2 * (corner.y > 0);
+			return int(((quarters-1) >> (10*index)) & 1023);
+		};
+		const int bank = partAt(-1,-1);
+		const int inset = partAt(1,-1);
+		const int3 landSide = rotate(-1,0);
+		const int bankStart = landSide.x ? 4 : 8;
+		EXPECT_GE(bank & 255,bankStart);
+		EXPECT_LT(bank & 255,bankStart+4);
+		const int axisBit = landSide.x ? 1 : 2;
+		EXPECT_EQ((bank >> 8) & axisBit,landSide.x + landSide.y > 0 ? axisBit : 0);
+		const int frame = inset & 255;
+		EXPECT_TRUE((frame >= 12 && frame <= 15) || frame == 18 || frame == 19) << frame;
+		const int3 diagonal = rotate(1,-1);
+		EXPECT_EQ(inset >> 8,(diagonal.x < 0) + 2*(diagonal.y < 0));
 	}
 }
 

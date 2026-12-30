@@ -265,6 +265,9 @@ public:
 	 */
 	void saveMap(const std::unique_ptr<CMap> & map) override;
 
+	/// Saves the materialized surface of a completed exploration benchmark.
+	void saveExplorationSnapshot(CMap & map);
+
 	/**
 	 * Saves @data as json file with specified @filename
 	 */
@@ -306,6 +309,8 @@ public:
 	void writeScript();
 
 private:
+	void save(CMap & map);
+	bool materializedExploration = false;
 	CInputOutputStream * buffer;
 	std::shared_ptr<CIOApi> ioApi;
 	CZipSaver saver;///< object to handle zip archive operations

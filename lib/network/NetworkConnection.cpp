@@ -124,7 +124,15 @@ void NetworkConnection::onPacketReceived(const boost::system::error_code & ec, u
 	readBuffer.sgetn(reinterpret_cast<char *>(message.data()), expectedPacketSize);
 	listener.onPacketReceived(shared_from_this(), message);
 
-	startReceiving();
+	if(socket->is_open())
+		startReceiving();
+	else
+	{
+		// The listener can close the socket while handling a disconnect pack.
+		boost::asio::post(socket->get_executor(), [self = shared_from_this()](){
+			self->listener.onDisconnected(self, "Connection closed locally");
+		});
+	}
 }
 
 void NetworkConnection::setAsyncWritesEnabled(bool on)

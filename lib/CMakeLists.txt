@@ -197,6 +197,7 @@ set(lib_MAIN_SRCS
 
 	mapping/CDrawRoadsOperation.cpp
 	mapping/CMap.cpp
+	mapping/TownDiplomacy.cpp
 	mapping/CMapHeader.cpp
 	mapping/CMapEditManager.cpp
 	mapping/CMapInfo.cpp
@@ -228,6 +229,7 @@ set(lib_MAIN_SRCS
 	modding/ModVerificationInfo.cpp
 
 	networkPacks/NetPacksLib.cpp
+	networkPacks/SharedWorldOrder.cpp
 
 	pathfinder/CGPathNode.cpp
 	pathfinder/CPathfinder.cpp
@@ -668,6 +670,7 @@ set(lib_MAIN_HEADERS
 	mapping/CMapEvent.h
 	mapping/CMapHeader.h
 	mapping/CMap.h
+	mapping/TownDiplomacy.h
 	mapping/CMapInfo.h
 	mapping/CMapOperation.h
 	mapping/CMapService.h
@@ -716,6 +719,7 @@ set(lib_MAIN_HEADERS
 	networkPacks/PacksForLobby.h
 	networkPacks/LobbyTopologyCapability.h
 	networkPacks/PacksForServer.h
+	networkPacks/SharedWorldOrder.h
 	networkPacks/SetRewardableConfiguration.h
 	networkPacks/SetScriptVariable.h
 	networkPacks/SetStackEffect.h

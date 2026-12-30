@@ -56,6 +56,7 @@
 #include "../mapObjects/MiscObjects.h"
 #include "../mapping/CCastleEvent.h"
 #include "../mapping/CMap.h"
+#include "../mapping/TownDiplomacy.h"
 #include "../mapping/CMapEditManager.h"
 #include "../mapping/CMapService.h"
 #include "../modding/IdentifierResolver.h"
@@ -1021,48 +1022,51 @@ void CGameState::initTowns(vstd::RNG & randomGenerator)
 						ev.buildings.insert(BuildingID::HORDE_2);
 				}
 		}
-		//init spells
-		vti->spells.resize(GameConstants::SPELL_LEVELS);
-		vti->possibleSpells -= SpellID::PRESET;
+		initTownSpells(*vti, randomGenerator);
+	}
+}
 
-		for(ui32 z=0; z<vti->obligatorySpells.size();z++)
-		{
-			const auto * s = vti->obligatorySpells[z].toSpell();
-			vti->spells[s->getLevel()-1].push_back(s->id);
-			vti->possibleSpells -= s->id;
-		}
+void CGameState::initTownSpells(CGTownInstance & town, vstd::RNG & randomGenerator)
+{
+	town.spells.resize(GameConstants::SPELL_LEVELS);
+	town.possibleSpells -= SpellID::PRESET;
 
-		vstd::erase_if(vti->possibleSpells, [&](const SpellID & spellID)
-		{
-			const auto * spell = spellID.toSpell();
+	for(ui32 z=0; z<town.obligatorySpells.size();z++)
+	{
+		const auto * s = town.obligatorySpells[z].toSpell();
+		town.spells[s->getLevel()-1].push_back(s->id);
+		town.possibleSpells -= s->id;
+	}
 
-			if (spell->getProbability(vti->getFactionID()) == 0)
-				return true;
+	vstd::erase_if(town.possibleSpells, [&](const SpellID & spellID)
+	{
+		const auto * spell = spellID.toSpell();
 
-			if (spell->isSpecial() || spell->isCreatureAbility())
-				return true;
+		if (spell->getProbability(town.getFactionID()) == 0)
+			return true;
 
-			if (!isAllowed(spellID))
-				return true;
+		if (spell->isSpecial() || spell->isCreatureAbility())
+			return true;
 
-			return false;
-		});
+		if (!isAllowed(spellID))
+			return true;
 
-		std::vector<int> spellWeights;
-		for (auto & spellID : vti->possibleSpells)
-			spellWeights.push_back(spellID.toSpell()->getProbability(vti->getFactionID()));
+		return false;
+	});
 
+	std::vector<int> spellWeights;
+	for (auto & spellID : town.possibleSpells)
+		spellWeights.push_back(spellID.toSpell()->getProbability(town.getFactionID()));
 
-		while(!vti->possibleSpells.empty())
-		{
-			size_t index = RandomGeneratorUtil::nextItemWeighted(spellWeights, randomGenerator);
+	while(!town.possibleSpells.empty())
+	{
+		size_t index = RandomGeneratorUtil::nextItemWeighted(spellWeights, randomGenerator);
 
-			const auto * s = vti->possibleSpells[index].toSpell();
-			vti->spells[s->getLevel()-1].push_back(s->id);
+		const auto * s = town.possibleSpells[index].toSpell();
+		town.spells[s->getLevel()-1].push_back(s->id);
 
-			vti->possibleSpells.erase(vti->possibleSpells.begin() + index);
-			spellWeights.erase(spellWeights.begin() + index);
-		}
+		town.possibleSpells.erase(town.possibleSpells.begin() + index);
+		spellWeights.erase(spellWeights.begin() + index);
 	}
 }
 
@@ -1541,6 +1545,14 @@ bool CGameState::checkForVictory(const PlayerColor & player, const EventConditio
 		{
 			const auto * team = CGameInfoCallback::getPlayerTeam(player);
 
+			// A named objective can be created while the scenario is already running.
+			if(condition.objectID == ObjectInstanceID::NONE && !condition.objectInstanceName.empty())
+			{
+				const auto it = map->instanceNames.find(condition.objectInstanceName);
+				return it != map->instanceNames.end() && it->second->ID == condition.objectType.as<MapObjectID>()
+					&& team->players.contains(it->second->getOwner());
+			}
+
 			// Preserve hero-placeholder objectives as in HotA / OH3 so the map remains playable.
 			if(condition.objectType.as<MapObjectID>() == Obj::HERO_PLACEHOLDER)
 				return true;
@@ -1577,6 +1589,8 @@ bool CGameState::checkForVictory(const PlayerColor & player, const EventConditio
 		}
 		case EventCondition::DAYS_WITHOUT_TOWN:
 		{
+			if(TownDiplomacy::independent(getMap(), player))
+				return false;
 			if(p->daysWithoutCastle)
 				return p->daysWithoutCastle >= condition.value;
 			else

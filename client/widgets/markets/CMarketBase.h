@@ -48,6 +48,7 @@ public:
 	const Point titlePos = Point(299, 27);
 
 	CMarketBase(const IMarket * market, const CGHeroInstance * hero);
+	bool isGuestMarket() const;
 	virtual void makeDeal() = 0;
 	virtual void deselect();
 	virtual void update();

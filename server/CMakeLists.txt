@@ -11,12 +11,21 @@ set(vcmiservercommon_SRCS
 		activities/LuaScriptActivity.cpp
 		activities/MapActivities.cpp
 		activities/SpellActivities.cpp
+		activities/TownGateActivity.cpp
 		activities/VisitActivities.cpp
 		activities/ActivityProcessor.cpp
 
 		processors/HeroPoolProcessor.cpp
 		processors/NewTurnProcessor.cpp
 		processors/PlayerMessageProcessor.cpp
+		processors/FogMinePilot.cpp
+		processors/NeuralExploration.cpp
+		processors/NeuralMapGenerator.cpp
+		processors/NeuralMapObjects.cpp
+		processors/RegionTransformer.cpp
+		processors/RegionalLayout.cpp
+		processors/SharedWorldPilot.cpp
+		processors/WorldSessions.cpp
 		processors/TurnOrderProcessor.cpp
 
 		lobby/BattleOnlyMap.cpp
@@ -46,12 +55,21 @@ set(vcmiservercommon_HEADERS
 		activities/LuaScriptActivity.h
 		activities/MapActivities.h
 		activities/SpellActivities.h
+		activities/TownGateActivity.h
 		activities/VisitActivities.h
 		activities/ActivityProcessor.h
 
 		processors/HeroPoolProcessor.h
 		processors/NewTurnProcessor.h
 		processors/PlayerMessageProcessor.h
+		processors/FogMinePilot.h
+		processors/NeuralExploration.h
+		processors/NeuralMapGenerator.h
+		processors/NeuralMapObjects.h
+		processors/RegionTransformer.h
+		processors/RegionalLayout.h
+		processors/SharedWorldPilot.h
+		processors/WorldSessions.h
 		processors/TurnOrderProcessor.h
 
 		lobby/BattleOnlyMap.h

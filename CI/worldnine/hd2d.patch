@@ -1,0 +1,555 @@
+diff --git a/atlas.cpp b/atlas.cpp
+index 83e0e504215f6e341b2fec1df61c1c251b12176e..6231c5a09faa21fb9f79ef7712436072bdaeb1b1 100644
+--- a/atlas.cpp
++++ b/atlas.cpp
+@@ -315,7 +315,7 @@ const Spr * scene_hit(const World & w, const Camera & c, float u, float v, float
+ 		y = s.y - up;
+ 		const int tx = (int)floorf(x / 32);
+ 		const int ty = (int)floorf(y / 32);
+-		return tx >= 0 && ty >= 0 && tx < w.map->w && ty < w.map->h && !w.fog[static_cast<size_t>(ty) * w.map->w + tx] ? &s : nullptr;
++		return w.explored(tx, ty) ? &s : nullptr;
+ 	}
+ 	return nullptr;
+ }
+diff --git a/hd.cpp b/hd.cpp
+index 577f284ece457986647dfc76409360533e9ae53a..dbe07aa6c90fd4cc550f0952285fd1e0af8bd245 100644
+--- a/hd.cpp
++++ b/hd.cpp
+@@ -100,6 +100,7 @@ static GLuint t_shape;
+ static uint32_t s_map;
+ static int s_mapw;
+ static int s_maph;
++static bool s_wrap;
+ static int s_level = -1;
+ static struct
+ {
+@@ -109,7 +110,8 @@ static struct
+ 	int h;
+ 	int x;
+ 	int y;
+-	uint32_t key;
++	int level;
++	bool valid;
+ 	// Relief of the ground, see relief.h
+ 	GLuint high_fbo;
+ 	GLuint high;
+@@ -545,7 +547,16 @@ static void blur_fog(const std::vector<float> & f, int w, int h, std::vector<flo
+ 	{
+ 		for(int i = 0; i < n; i++)
+ 			l[R + i] = p[i * step];
+-		std::fill(l.begin() + R + n, l.begin() + n + 2 * R + 1, 1.f);
++		if(s_wrap)
++		{
++			for(int i = 0; i < R; i++)
++			{
++				l[i] = p[wrap(i - R, n) * step];
++				l[R + n + i] = p[wrap(i, n) * step];
++			}
++		}
++		else
++			std::fill(l.begin() + R + n, l.begin() + n + 2 * R + 1, 1.f);
+ 		float sum = 0;
+ 		for(int i = 0; i < 2 * R; i++)
+ 			sum += l[i];
+@@ -584,17 +595,23 @@ static void upload_fog(float dt)
+ 	}
+ 	static std::vector<float> wide;
+ 	blur_fog(s_fog, s_mapw, s_maph, wide);
+-	std::vector<uint8_t> px(s_fog.size() * 2);
+-	for(size_t i = 0; i < s_fog.size(); i++)
++	// Include the fog filter's two-tile border and bilinear taps on both sides.
++	const int pad = s_wrap ? 4 : 0;
++	const int width = s_mapw + 2 * pad;
++	const int height = s_maph + 2 * pad;
++	std::vector<uint8_t> px(static_cast<size_t>(width) * height * 2);
++	for(size_t j = 0; j < px.size() / 2; j++)
+ 	{
+-		px[i * 2] = static_cast<uint8_t>(s_fog[i] * 255 + .5f);
+-		px[i * 2 + 1] = static_cast<uint8_t>(std::clamp(wide[i], 0.f, 1.f) * 255 + .5f);
++		const size_t i = s_wrap ? static_cast<size_t>(wrap(static_cast<int>(j / width) - pad, s_maph)) * s_mapw + wrap(static_cast<int>(j % width) - pad, s_mapw) : j;
++		px[j * 2] = static_cast<uint8_t>(s_fog[i] * 255 + .5f);
++		px[j * 2 + 1] = static_cast<uint8_t>(std::clamp(wide[i], 0.f, 1.f) * 255 + .5f);
+ 	}
+ 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+-	glTextureSubImage2D(t_fog, 0, 0, 0, s_mapw, s_maph, GL_RG, GL_UNSIGNED_BYTE, px.data());
++	glTextureSubImage2D(t_fog, 0, 0, 0, width, height, GL_RG, GL_UNSIGNED_BYTE, px.data());
+ 	target(t_fogs, (s_mapw + 4) * 4, (s_maph + 4) * 4, {GL_RG16F});
+ 	bind_target(t_fogs);
+ 	glUseProgram(p_fogs);
++	glUniform1f(L(p_fogs, "u_pad"), static_cast<float>(pad));
+ 	glBindTextureUnit(0, t_fog);
+ 	glDisable(GL_DEPTH_TEST);
+ 	glDisable(GL_BLEND);
+@@ -626,6 +643,7 @@ void hd_upload(const World & f)
+ 		s_map = m.id;
+ 		s_mapw = m.w;
+ 		s_maph = m.h;
++		s_wrap = m.toroidal;
+ 		fresh = true;
+ 		glDeleteTextures(2, t_hgt.data());
+ 		glDeleteTextures(2, t_shore.data());
+@@ -636,8 +654,9 @@ void hd_upload(const World & f)
+ 		for(int l = 0; l < m.levels; l++)
+ 		{
+ 			const Land & d = m.land[l];
+-			t_hgt[l] = map_texture(GL_R16F, d.w, d.h, GL_LINEAR);
+-			t_shore[l] = map_texture(GL_R16F, d.sw, d.sh, GL_LINEAR);
++			const GLenum edge = d.toroidal ? GL_REPEAT : GL_CLAMP_TO_EDGE;
++			t_hgt[l] = map_texture(GL_R16F, d.w, d.h, GL_LINEAR, 1, edge);
++			t_shore[l] = map_texture(GL_R16F, d.sw, d.sh, GL_LINEAR, 1, edge);
+ 			glTextureSubImage2D(t_hgt[l], 0, 0, 0, d.w, d.h, GL_RED, GL_FLOAT, d.z.data());
+ 			glTextureSubImage2D(t_shore[l], 0, 0, 0, d.sw, d.sh, GL_RED, GL_FLOAT, d.shore.data());
+ 		}
+@@ -652,7 +671,8 @@ void hd_upload(const World & f)
+ 				t_paint = map_texture(GL_RGBA8, PAINT_W, PAINT_H, GL_LINEAR);
+ 			glTextureSubImage2D(t_paint, 0, 0, 0, PAINT_W, PAINT_H, GL_RGBA, GL_UNSIGNED_BYTE, m.paint.data());
+ 		}
+-		t_fog = map_texture(GL_RG8, m.w, m.h, GL_LINEAR, 1, GL_CLAMP_TO_BORDER);
++		const int border = m.toroidal ? 8 : 0;
++		t_fog = map_texture(GL_RG8, m.w + border, m.h + border, GL_LINEAR, 1, GL_CLAMP_TO_BORDER);
+ 		const std::array<float, 4> one = {1, 1, 1, 1};
+ 		glBindTexture(GL_TEXTURE_2D, t_fog);
+ 		glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, one.data());
+@@ -676,7 +696,7 @@ void hd_upload(const World & f)
+ 	{
+ 		s_fog = s_fog_to;
+ 		s_fog_moves = true;
+-		s_comp.key = 0;
++		s_comp.valid = false;
+ 		s_hist_valid = s_prev_valid = s_focus_valid = false;
+ 	}
+ }
+@@ -688,12 +708,13 @@ static void compose(const World & f)
+ 	const int y = f.wy & ~1;
+ 	const int w = (f.wx + f.wn - x + 1) / 2 * 64;
+ 	const int h = (f.wy + f.wm - y + 1) / 2 * 64;
+-	const uint32_t key = static_cast<uint32_t>(x + 64) | static_cast<uint32_t>(y + 64) << 9 | static_cast<uint32_t>(f.z) << 18 | 1u << 31;
+-	if(w <= 0 || h <= 0 || (key == s_comp.key && w <= s_comp.w && h <= s_comp.h))
++	const bool sameLevel = s_comp.valid && f.z == s_comp.level;
++	if(w <= 0 || h <= 0 || (sameLevel && x * 32 == s_comp.x && y * 32 == s_comp.y && w <= s_comp.w && h <= s_comp.h))
+ 		return;
+-	if((key ^ s_comp.key) >> 18 != 0) // Another map or level
++	if(!sameLevel)
+ 		s_comp.raised = false;
+-	s_comp.key = key;
++	s_comp.valid = true;
++	s_comp.level = f.z;
+ 	s_comp.x = x * 32;
+ 	s_comp.y = y * 32;
+ 	if(w > s_comp.w || h > s_comp.h)
+@@ -735,6 +756,7 @@ static void compose(const World & f)
+ 		glUseProgram(p_compose);
+ 		glUniform4i(L(p_compose, "u_org"), s_comp.x, s_comp.y, s_mapw, s_maph);
+ 		glUniform1i(L(p_compose, "u_level"), f.z);
++		glUniform1i(L(p_compose, "u_wrap"), s_wrap);
+ 		glBindTextureUnit(3, t_cell);
+ 		glBindTextureUnit(1, t_tiles);
+ 	}
+@@ -823,7 +845,7 @@ static void raise_ground(const World & f)
+ 	const bool same = s_comp.raised && s_comp.bumps == r.bumps && s_comp.own == r.own && s_comp.want == want;
+ 	const int dx = s_comp.x - s_comp.high_x;
+ 	const int dy = s_comp.y - s_comp.high_y;
+-	if(!r.on || !s_comp.key || (same && !dx && !dy))
++	if(!r.on || !s_comp.valid || (same && !dx && !dy))
+ 		return;
+ 	if(!s_comp.high || s_comp.want != want)
+ 		for(s_comp.up = want; s_comp.up; s_comp.up--)
+@@ -849,6 +871,7 @@ static void raise_ground(const World & f)
+ 	glUseProgram(p_height);
+ 	glUniform4i(L(p_height, "u_org"), s_comp.x, s_comp.y, s_mapw, s_maph);
+ 	glUniform1i(L(p_height, "u_level"), f.z);
++	glUniform1i(L(p_height, "u_wrap"), s_wrap);
+ 	glUniform1i(L(p_height, "u_kind"), f.map->paint.empty() ? -1 : std::clamp(static_cast<int>(f.map->ground), 0, 11));
+ 	glUniform4f(L(p_height, "u_make"), static_cast<float>(s_comp.up), r.bumps, r.own, 0);
+ 	glBindTextureUnit(3, t_cell);
+@@ -1538,6 +1561,18 @@ void FrameRenderer::drawGround()
+ 	}
+ }
+ 
++static float shoreAt(const Land & land, int x, int y)
++{
++	if(land.toroidal)
++	{
++		x = wrap(x, land.sw);
++		y = wrap(y, land.sh);
++	}
++	if(x < 0 || y < 0 || x >= land.sw || y >= land.sh)
++		return -200.f;
++	return land.shore[static_cast<size_t>(y) * land.sw + x];
++}
++
+ /// Bounds of the visible water in cells of 4 pixels
+ void FrameRenderer::findSea()
+ {
+@@ -1546,10 +1581,10 @@ void FrameRenderer::findSea()
+ 	{
+ 		of_ = now_;
+ 		shore_[0] = shore_[1] = 1 << 30;
+-		shore_[2] = shore_[3] = -1;
+-		for(int y = b.wy * 8; y < (b.wy + b.wm) * 8 && y < land.sh; y += 2)
+-			for(int x = b.wx * 8; x < (b.wx + b.wn) * 8 && x < land.sw; x += 2)
+-				if(land.shore[static_cast<size_t>(y) * land.sw + x] > 0)
++		shore_[2] = shore_[3] = -(1 << 30);
++		for(int y = b.wy * 8; y < (b.wy + b.wm) * 8; y += 2)
++			for(int x = b.wx * 8; x < (b.wx + b.wn) * 8; x += 2)
++				if(shoreAt(land, x, y) > 0)
+ 				{
+ 					shore_[0] = std::min(shore_[0], x);
+ 					shore_[1] = std::min(shore_[1], y);
+@@ -1557,7 +1592,7 @@ void FrameRenderer::findSea()
+ 					shore_[3] = std::max(shore_[3], y);
+ 				}
+ 	}
+-	sea = shore_[2] >= 0;
++	sea = shore_[2] >= shore_[0];
+ }
+ 
+ void FrameRenderer::drawSea()
+@@ -1636,7 +1671,7 @@ void FrameRenderer::drawReflections()
+ 			{
+ 				const int x = (int)(s.a[0] + s.a[2] + s.b[0] * (k % 3) / 2) / 4;
+ 				const int y = (int)(s.e[1] + s.b[1] * (k / 3 - .5f) / 3) / 4;
+-				near_ = x >= 0 && y >= 0 && x < land.sw && y < land.sh && land.shore[static_cast<size_t>(y) * land.sw + x] > -2;
++				near_ = shoreAt(land, x, y) > -2;
+ 			}
+ 			if(near_)
+ 				wet.push_back(s);
+@@ -1736,6 +1771,7 @@ void FrameRenderer::drawSmoke()
+ 		static_cast<float>(fno % 64)
+ 	);
+ 	glUniform4f(L(p_smoke, "u_eye"), s_eye.e.x, s_eye.e.y, s_eye.e.z, s_eye.y);
++	glUniform1i(L(p_smoke, "u_wrap"), s_wrap);
+ 	glUniform4f(L(p_smoke, "u_pitch"), s_eye.s, s_eye.c, static_cast<float>(s_mapw), static_cast<float>(s_maph));
+ 	glUniform4f(L(p_smoke, "u_sunw"), sunw.x, sunw.y, sunw.z, power);
+ 	glUniform3f(L(p_smoke, "u_sunc"), sunc.x, sunc.y, sunc.z);
+@@ -1846,6 +1882,7 @@ void FrameRenderer::drawLighting()
+ 	else
+ 		glUniform3f(L(p_light, "u_hazecol"), .60f + .22f * warm, .68f - .04f * warm, .74f - .18f * warm);
+ 	glUniform4f(L(p_light, "u_eye"), s_eye.e.x, s_eye.e.y, s_eye.e.z, s_eye.y);
++	glUniform1i(L(p_light, "u_wrap"), s_wrap);
+ 	glUniform4f(L(p_light, "u_pitch"), s_eye.s, s_eye.c, static_cast<float>(s_mapw), static_cast<float>(s_maph));
+ 	glUniform4f(
+ 		L(p_light, "u_cloud"),
+diff --git a/passes.h b/passes.h
+index 797f86622591e1737e03e00c101d45ab2c5d8c29..88cdc4d35615ec7ad29a9c8d46b950f23f21e0f1 100644
+--- a/passes.h
++++ b/passes.h
+@@ -172,7 +172,13 @@ float sunShadow(vec3 p, vec3 n, float tag, float z)
+ 	lit /= float(N);
+ 	return mix(lit, 1.0, smoothstep(u_shadowp.z, u_shadowp.w, z));
+ }
+-vec2 fogAt(vec2 p) { return textureLod(u_fog, (p / 32.0 + 2.0) / (u_pitch.zw + 4.0), 0.0).rg; }
++uniform int u_wrap;
++vec2 fogAt(vec2 p)
++{
++	vec2 t = p / 32.0;
++	if (u_wrap != 0) t = mod(t, u_pitch.zw);
++	return textureLod(u_fog, (t + 2.0) / (u_pitch.zw + 4.0), 0.0).rg;
++}
+ float cloudNoise(vec2 p, float t) { return textureLod(u_noise, p / 1700.0 + t * vec2(0.0016, 0.0007), 0.0).r * 0.7 + textureLod(u_noise, p / 610.0 - t * vec2(0.0024, -0.0019), 0.0).g * 0.3; }
+ vec3 skyAt(vec3 d)
+ {
+@@ -356,10 +362,11 @@ void main()
+ /// and a margin of 2 tiles. Drawn when the explored area changes, because the smoke samples it at every step
+ inline constexpr const char * FOG_FS = R"(
+ uniform sampler2D u_fog; // One texel per tile, 1 outside the map
++uniform float u_pad;
+ out vec2 o;
+ void main()
+ {
+-	vec2 sz = vec2(textureSize(u_fog, 0)), t = gl_FragCoord.xy / 4.0 - 2.0, i = floor(t - 0.5) + 0.5, f = t - i;
++	vec2 sz = vec2(textureSize(u_fog, 0)), t = gl_FragCoord.xy / 4.0 - 2.0 + u_pad, i = floor(t - 0.5) + 0.5, f = t - i;
+ 	vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+ 	vec2 w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3, g0 = w0 + w1, g1 = w2 + w3;
+ 	vec2 a = (i - 1.0 + w1 / g0) / sz, b = (i + 1.0 + w3 / g1) / sz;
+@@ -383,7 +390,13 @@ uniform vec3 u_part;       // xy: offset of the pixels in this frame (-0.5..0.5
+ uniform int u_nlights;
+ uniform vec4 u_lpos[48], u_lcol[48];
+ out vec4 o;
+-vec2 fogAt(vec2 p) { return textureLod(u_fog, (p / 32.0 + 2.0) / (u_pitch.zw + 4.0), 0.0).rg; }
++uniform int u_wrap;
++vec2 fogAt(vec2 p)
++{
++	vec2 t = p / 32.0;
++	if (u_wrap != 0) t = mod(t, u_pitch.zw);
++	return textureLod(u_fog, (t + 2.0) / (u_pitch.zw + 4.0), 0.0).rg;
++}
+ // Same as in LIGHT_FS
+ float cloudNoise_(vec2 p) { return textureLod(u_noise, p / 1700.0 + u_time * vec2(0.0016, 0.0007), 0.0).r * 0.7 + textureLod(u_noise, p / 610.0 - u_time * vec2(0.0024, -0.0019), 0.0).g * 0.3; }
+ // Density at w, a point moved along with the wind (z: height above the ground). top: height of the smoke there
+diff --git a/relief.h b/relief.h
+index c3a60869b30d5d82317e8febccddadd9fb80d045..4fc9c1f9e65dcbe034ff968a3934214b42f22b1c 100644
+--- a/relief.h
++++ b/relief.h
+@@ -21,6 +21,7 @@ uniform sampler2DArray u_tiles;
+ uniform sampler2D u_picture;   // Output of COMPOSE_FS or BATTLE_FS
+ uniform ivec4 u_org;
+ uniform int u_level;
++uniform int u_wrap;
+ uniform int u_kind; // Terrain of a battlefield (T_*), -1: adventure map
+ uniform vec4 u_make; // x: texels per map pixel, y: size of the bumps, z: strength of the generated structure
+ layout(location = 0) out float o;
+@@ -94,6 +95,7 @@ const vec4 KIND[12] = vec4[](vec4(1.0, 1.2, 0.5, 0.34), vec4(0.6, 1.2, 0.8, 0.30
+ float road(ivec2 p) // 1 on roads, which are drawn half a tile lower
+ {
+ 	ivec2 q = p - ivec2(0, 16);
++	if (u_wrap != 0) q = ivec2(mod(vec2(q), vec2(u_org.zw * 32)));
+ 	if (q.y < 0) return 0.0;
+ 	uint c = texelFetch(u_cell, (q >> 5) + ivec2(0, u_level * u_org.w), 0).b;
+ 	if ((c & 0x3fffu) == 0u) return 0.0;
+@@ -113,14 +115,15 @@ void main()
+ 		int last = -1;
+ 		float v = 0.0;
+ 		for (int i = 0; i < 4; i++) { // Blends the terrains of the nearest four tiles
+-			ivec2 c = clamp(ivec2(floor(g)) + ivec2(i & 1, i >> 1), ivec2(0), u_org.zw - 1);
++			ivec2 c = ivec2(floor(g)) + ivec2(i & 1, i >> 1);
++			c = u_wrap != 0 ? ivec2(mod(vec2(c), vec2(u_org.zw))) : clamp(c, ivec2(0), u_org.zw - 1);
+ 			int k = min(int(texelFetch(u_cell, c + ivec2(0, u_level * u_org.w), 0).a), 11);
+ 			float s = ((i & 1) != 0 ? f.x : 1.0 - f.x) * (i > 1 ? f.y : 1.0 - f.y);
+ 			if (k != last) v = structure(k, w), last = k;
+ 			much += s * KIND[k], mine += s * v * KIND[k].w;
+ 		}
+ 		vec2 r = w - 0.5, e = fract(r);
+-		ivec2 q = clamp(ivec2(floor(r)), ivec2(0), u_org.zw * 32 - 2);
++		ivec2 q = u_wrap != 0 ? ivec2(floor(r)) : clamp(ivec2(floor(r)), ivec2(0), u_org.zw * 32 - 2);
+ 		mine *= 1.0 - mix(mix(road(q), road(q + ivec2(1, 0)), e.x), mix(road(q + ivec2(0, 1)), road(q + ivec2(1, 1)), e.x), e.y);
+ 	}
+ 	float z = log2(u_make.y), a = luma(t, z), b = luma(t, z + 2.0), c = luma(t, z + 3.6), d = luma(t, z + 5.2);
+diff --git a/scene.h b/scene.h
+index 80c438d5e8af120285e300d17213f9b0d140711a..e9329df0b562dcec0b4986406303a72009801ae0 100644
+--- a/scene.h
++++ b/scene.h
+@@ -145,6 +145,7 @@ enum
+ /// Ground surface of one map level (terrain.cpp)
+ struct Land
+ {
++	bool toroidal = false;
+ 	int w = 0; ///< Width of z, one height every 8 px
+ 	int h = 0; ///< Height of z
+ 	std::vector<float> z;
+@@ -153,6 +154,13 @@ struct Land
+ 	int sh = 0; ///< Height of shore
+ 	std::vector<float> shore; ///< Signed distance to the shore in px: positive in water, negative on land
+ };
++/// Repeated terrain and fog share the same canonical samples.
++inline int wrap(int i, int size)
++{
++	const int r = i % size;
++	return r < 0 ? r + size : r;
++}
++
+ /// Models of battlefield scenery; the gap to the next value is the number of variants
+ enum
+ {
+@@ -186,6 +194,7 @@ struct Plant
+ /// Data that stays the same between frames of one map or battlefield
+ struct MapData
+ {
++	bool toroidal = false;
+ 	uint32_t id = 0;
+ 	int w = 0; ///< Width in tiles
+ 	int h = 0; ///< Height in tiles
+@@ -258,6 +267,16 @@ float land_height(const Land & l, float x, float y);
+ /// Everything needed to render one frame: the adventure map or a battle
+ struct World
+ {
++	bool explored(int x, int y) const
++	{
++		if(map->toroidal)
++		{
++			x = wrap(x, map->w);
++			y = wrap(y, map->h);
++		}
++		return x >= 0 && y >= 0 && x < map->w && y < map->h && !fog[static_cast<size_t>(y) * map->w + x];
++	}
++
+ 	uint32_t no = 0; ///< Frame number from scene_no()
+ 	double t = 0; ///< Seconds
+ 	std::shared_ptr<const MapData> map;
+diff --git a/scene_shaders.h b/scene_shaders.h
+index 7c7a5bccf48a1acc577ef0c3907db4e114350134..ec495fde8a467a4061a3c1780a4b109d58569466 100644
+--- a/scene_shaders.h
++++ b/scene_shaders.h
+@@ -63,6 +63,7 @@ uniform usampler2D u_cell;     // Per tile: land, river, road (image + 1, bits 1
+ uniform sampler2DArray u_tiles; // a: liquid type (LIQ_*)
+ uniform ivec4 u_org;  // xy: origin (px), zw: map size (tiles)
+ uniform int u_level;
++uniform int u_wrap;
+ layout(location = 0) out vec4 o_col;  // rgb premultiplied by a; a: 0 for water, else 1
+ layout(location = 1) out vec4 o_kind; // lava, mud, ice, void
+ vec4 tile(uint c, ivec2 q)
+@@ -74,12 +75,15 @@ vec4 tile(uint c, ivec2 q)
+ }
+ void main()
+ {
+-	ivec2 p = clamp(ivec2(gl_FragCoord.xy) + u_org.xy, ivec2(0), u_org.zw * 32 - 1);
++	ivec2 p = ivec2(gl_FragCoord.xy) + u_org.xy;
++	ivec2 size_ = u_org.zw * 32;
++	p = u_wrap != 0 ? ivec2(mod(vec2(p), vec2(size_))) : clamp(p, ivec2(0), size_ - 1);
+ 	uvec4 c = texelFetch(u_cell, (p >> 5) + ivec2(0, u_level * u_org.w), 0);
+ 	vec4 t = tile(c.r, p & 31), r = tile(c.g, p & 31);
+ 	if (r.a > 0.0) t = r;
+ 	// Roads are drawn half a tile lower
+ 	ivec2 q = p - ivec2(0, 16);
++	if (u_wrap != 0 && q.y < 0) q.y += size_.y;
+ 	if (q.y >= 0) {
+ 		vec4 d = tile(texelFetch(u_cell, (q >> 5) + ivec2(0, u_level * u_org.w), 0).b, q & 31);
+ 		if (d.a > 0.0) t = d;
+diff --git a/terrain.cpp b/terrain.cpp
+index c22d783432c48eca146993327adbf56ae0840728..53b2f8c600d22d9d0b15550e7da49fdfb0e77c17 100644
+--- a/terrain.cpp
++++ b/terrain.cpp
+@@ -41,17 +41,20 @@ static float smooth(float a, float b, float x)
+ }
+ 
+ /// Replaces each value of f with the squared distance to the nearest zero (Felzenszwalb and Huttenlocher)
+-static void distances(std::vector<float> & f, int w, int h)
++static void distances(std::vector<float> & f, int w, int h, bool toroidal)
+ {
+-	const int n = std::max(w, h);
++	const int n = std::max(w, h) * (toroidal ? 3 : 1);
+ 	std::vector<float> g(n);
+ 	std::vector<float> z(n + 1);
+ 	std::vector<int> v(n);
+-	auto line = [&](float * p, int step, int len)
++	auto line = [&](float * p, int step, int count)
+ 	{
++		// The middle period includes the nearest sample in either direction.
++		const int pad = toroidal ? count : 0;
++		const int len = count + 2 * pad;
+ 		int k = 0;
+ 		for(int i = 0; i < len; i++)
+-			g[i] = p[i * step];
++			g[i] = p[(i % count) * step];
+ 		v[0] = 0;
+ 		z[0] = -1e20f;
+ 		z[1] = 1e20f;
+@@ -65,11 +68,11 @@ static void distances(std::vector<float> & f, int w, int h)
+ 			z[k + 1] = 1e20f;
+ 		}
+ 		k = 0;
+-		for(int q = 0; q < len; q++)
++		for(int q = pad; q < pad + count; q++)
+ 		{
+ 			while(z[k + 1] < q)
+ 				k++;
+-			p[q * step] = static_cast<float>(q - v[k]) * (q - v[k]) + g[v[k]];
++			p[(q - pad) * step] = static_cast<float>(q - v[k]) * (q - v[k]) + g[v[k]];
+ 		}
+ 	};
+ 	for(int y = 0; y < h; y++)
+@@ -77,7 +80,7 @@ static void distances(std::vector<float> & f, int w, int h)
+ 	for(int x = 0; x < w; x++)
+ 		line(&f[x], w, h);
+ }
+-static void blur(std::vector<float> & f, int w, int h, int r)
++static void blur(std::vector<float> & f, int w, int h, int r, bool toroidal)
+ {
+ 	std::vector<float> t(f.size());
+ 	for(int pass = 0; pass < 2; pass++)
+@@ -86,16 +89,17 @@ static void blur(std::vector<float> & f, int w, int h, int r)
+ 		const int m = pass ? w : h;
+ 		const int s = pass ? w : 1;
+ 		const int o = pass ? 1 : w;
++		const auto index = [=](int i) { return (toroidal ? wrap(i, n) : std::clamp(i, 0, n - 1)) * s; };
+ 		for(int j = 0; j < m; j++)
+ 		{
+ 			const float * a = &f[static_cast<size_t>(j) * o];
+ 			float sum = 0;
+ 			for(int k = -r; k <= r; k++)
+-				sum += a[std::clamp(k, 0, n - 1) * s];
++				sum += a[index(k)];
+ 			for(int i = 0; i < n; i++)
+ 			{
+ 				t[static_cast<size_t>(j) * o + i * s] = sum / (2 * r + 1);
+-				sum += a[std::min(i + r + 1, n - 1) * s] - a[std::max(i - r, 0) * s];
++				sum += a[index(i + r + 1)] - a[index(i - r)];
+ 			}
+ 		}
+ 		f.swap(t);
+@@ -105,6 +109,7 @@ static void blur(std::vector<float> & f, int w, int h, int r)
+ void make_land(MapData & m, int level)
+ {
+ 	Land & l = m.land[level];
++	l.toroidal = m.toroidal;
+ 	l.sw = m.w * 8;
+ 	l.sh = m.h * 8;
+ 	std::vector<float> wet((size_t)l.sw * l.sh);
+@@ -145,22 +150,22 @@ void make_land(MapData & m, int level)
+ 		in[i] = wet[i] >= .5f ? 1e12f : 0;
+ 		out[i] = wet[i] >= .5f ? 0 : 1e12f;
+ 	}
+-	distances(in, l.sw, l.sh);
+-	distances(out, l.sw, l.sh);
++	distances(in, l.sw, l.sh, l.toroidal);
++	distances(out, l.sw, l.sh, l.toroidal);
+ 	l.shore.resize(wet.size());
+ 	for(size_t i = 0; i < wet.size(); i++)
+ 		l.shore[i] = std::clamp(4 * (sqrtf(std::min(in[i], 1e6f)) - sqrtf(std::min(out[i], 1e6f)) + (wet[i] >= .5f ? -.5f : .5f)), -200.f, 200.f);
+-	blur(l.shore, l.sw, l.sh, 1);
+-	blur(rock, l.sw, l.sh, 2);
+-	blur(rock, l.sw, l.sh, 1);
++	blur(l.shore, l.sw, l.sh, 1, l.toroidal);
++	blur(rock, l.sw, l.sh, 2, l.toroidal);
++	blur(rock, l.sw, l.sh, 1, l.toroidal);
+ 	// Hill height per terrain type, px
+ 	static const std::array<float, 12> AMP = {9, 12, 9, 12, 4, 15, 8, 11, 0, 0, 24, 15};
+ 	std::vector<float> amp(static_cast<size_t>(m.w) * m.h);
+ 	for(size_t i = 0; i < amp.size(); i++)
+ 		amp[i] = AMP[std::min<int>(m.cell[(i + static_cast<size_t>(level) * m.w * m.h) * 4 + 3], 11)];
+-	blur(amp, m.w, m.h, 1);
+-	l.w = m.w * 4 + 1;
+-	l.h = m.h * 4 + 1;
++	blur(amp, m.w, m.h, 1, l.toroidal);
++	l.w = m.w * 4 + !l.toroidal;
++	l.h = m.h * 4 + !l.toroidal;
+ 	l.z.resize(static_cast<size_t>(l.w) * l.h);
+ 	for(int j = 0; j < l.h; j++)
+ 		for(int i = 0; i < l.w; i++)
+@@ -171,8 +176,19 @@ void make_land(MapData & m, int level)
+ 			const float x = i * 8.f;
+ 			const float y = j * 8.f;
+ 			const float a = amp[static_cast<size_t>(std::min(j / 4, m.h - 1)) * m.w + std::min(i / 4, m.w - 1)];
+-			const float n =
+-				(noise(x / 230 + 7 * level, y / 230) - .5f) * 1.5f + (noise(x / 95, y / 95 + 31) - .5f) * .7f + (noise(x / 41 + 11, y / 41) - .5f) * .3f;
++			const auto hills = [level](float x, float y)
++			{
++				return (noise(x / 230 + 7 * level, y / 230) - .5f) * 1.5f + (noise(x / 95, y / 95 + 31) - .5f) * .7f + (noise(x / 41 + 11, y / 41) - .5f) * .3f;
++			};
++			float n = hills(x, y);
++			if(l.toroidal)
++			{
++				const float w = m.w * 32.f;
++				const float h = m.h * 32.f;
++				const float u = smooth(0, w, x);
++				const float v = smooth(0, h, y);
++				n = ((1 - u) * n + u * hills(x - w, y)) * (1 - v) + ((1 - u) * hills(x, y - h) + u * hills(x - w, y - h)) * v;
++			}
+ 			float z = d < 0 ? a * n * smooth(6, 100, -d) - 4 * smooth(-9, 0, d) : -4 - std::min(d * .6f, 24.f);
+ 			z += 44 * smooth(.25f, .95f, rock[static_cast<size_t>(sy) * l.sw + sx]);
+ 			l.z[static_cast<size_t>(j) * l.w + i] = z;
+@@ -183,13 +199,20 @@ float land_height(const Land & l, float x, float y)
+ {
+ 	if(l.z.empty())
+ 		return 0;
+-	x = std::clamp(x / 8, 0.f, l.w - 1.001f);
+-	y = std::clamp(y / 8, 0.f, l.h - 1.001f);
++	const auto sample = [&](float p, int n)
++	{
++		p /= 8;
++		return l.toroidal ? p - std::floor(p / n) * n : std::clamp(p, 0.f, n - 1.001f);
++	};
++	x = sample(x, l.w);
++	y = sample(y, l.h);
+ 	const int i = (int)x;
+ 	const int j = (int)y;
+ 	const float u = x - i;
+ 	const float v = y - j;
+-	const float * p = &l.z[(size_t)j * l.w + i];
+-	return std::max(l.floor, (p[0] * (1 - u) + p[1] * u) * (1 - v) + (p[l.w] * (1 - u) + p[l.w + 1] * u) * v);
++	const int next = i + 1 == l.w ? 0 : i + 1;
++	const float * a = &l.z[static_cast<size_t>(j) * l.w];
++	const float * b = j + 1 == l.h ? l.z.data() : a + l.w;
++	return std::max(l.floor, (a[i] * (1 - u) + a[next] * u) * (1 - v) + (b[i] * (1 - u) + b[next] * u) * v);
+ }
+ }

@@ -2486,17 +2486,37 @@ Reason: %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../startGame/StartGameTab.ui" line="815"/>
+        <location filename="../startGame/StartGameTab.ui" line="801"/>
+        <source>Graphics for the adventure map and battles</source>
+        <translation>Графика на карте приключений и в боях</translation>
+    </message>
+    <message>
+        <location filename="../startGame/StartGameTab.ui" line="804"/>
+        <source>Graphics</source>
+        <translation>Графика</translation>
+    </message>
+    <message>
+        <location filename="../startGame/StartGameTab.ui" line="808"/>
+        <source>Classic 2D</source>
+        <translation>2D (классика)</translation>
+    </message>
+    <message>
+        <location filename="../startGame/StartGameTab.ui" line="813"/>
+        <source>Heroes3D (experimental)</source>
+        <translation>Heroes3D (эксперимент)</translation>
+    </message>
+    <message>
+        <location filename="../startGame/StartGameTab.ui" line="835"/>
         <source>Resume</source>
         <translation>Продолжить</translation>
     </message>
     <message>
-        <location filename="../startGame/StartGameTab.ui" line="876"/>
+        <location filename="../startGame/StartGameTab.ui" line="896"/>
         <source>Play</source>
         <translation>Играть</translation>
     </message>
     <message>
-        <location filename="../startGame/StartGameTab.ui" line="843"/>
+        <location filename="../startGame/StartGameTab.ui" line="863"/>
         <source>Editor</source>
         <translation>Редактор</translation>
     </message>

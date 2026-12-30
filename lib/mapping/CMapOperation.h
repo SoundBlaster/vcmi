@@ -73,7 +73,15 @@ public:
 	void redo() override;
 	std::string getLabel() const override;
 
+	// Repaint only terrain frames, preserving published terrain, roads and objects.
+	static DLL_LINKAGE void refreshGeneratedViews(CMap & map, const std::set<int3> & positions);
+
 private:
+	bool generatingViews = false;
+	int quadrant = -1;
+	int3 quadrantOrigin;
+	uint64_t paintQuarters(const int3 & pos, int & simplified);
+	bool updateTerrainView(const int3 & pos);
 	struct ValidationResult
 	{
 		ValidationResult(bool result, std::string transitionReplacement = "");

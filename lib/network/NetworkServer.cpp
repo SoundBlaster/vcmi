@@ -17,9 +17,10 @@ NetworkServer::NetworkServer(INetworkServerListener & listener, NetworkContext &
 {
 }
 
-uint16_t NetworkServer::start(uint16_t port)
+uint16_t NetworkServer::start(uint16_t port, bool loopbackOnly)
 {
-	acceptor = std::make_shared<NetworkAcceptor>(context, boost::asio::ip::tcp::endpoint(boost::asio::ip::tcp::v4(), port));
+	const auto address = loopbackOnly ? boost::asio::ip::address_v4::loopback() : boost::asio::ip::address_v4::any();
+	acceptor = std::make_shared<NetworkAcceptor>(context, boost::asio::ip::tcp::endpoint(address, port));
 	return startAsyncAccept();
 }
 

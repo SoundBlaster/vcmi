@@ -13,6 +13,7 @@ enum class EInfoWindowMode : uint8_t
 {
 	AUTO,
 	MODAL,
-	INFO
+	INFO,
+	NOTIFICATION
 };
 

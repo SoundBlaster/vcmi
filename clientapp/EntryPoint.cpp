@@ -173,6 +173,11 @@ int main(int argc, char * argv[])
 		("version,v", "display version information and exit")
 		("testmap", po::value<std::string>(), "")
 		("preview-map", po::value<std::string>(), "start a local map directly with a human player")
+		("preview-save", po::value<std::string>(), "resume a local saved game directly with a human player")
+		("preview-peer", "wait for local players before starting --preview-map or --preview-save")
+		("preview-world-day", po::value<si64>(), "host the nine-player shared world with this many seconds per day")
+		("preview-sequential", "use sequential turns in a two-player preview")
+		("preview-join", po::value<si64>(), "join a two-player preview on the given loopback port")
 		("testseed", po::value<si64>(), "fixed seed for an in-process --testmap session (1-2147483647)")
 		("testsave", po::value<std::string>(), "")
 		("logLocation", po::value<std::string>(), "new location for log files")
@@ -233,11 +238,36 @@ int main(int argc, char * argv[])
 			return 1;
 		}
 	}
-	if(vm.count("preview-map") && (vm["preview-map"].as<std::string>().empty() || vm.count("testmap")
+	const char * previewOption = vm.count("preview-save") ? "preview-save" : "preview-map";
+	if(vm.count(previewOption) && (vm[previewOption].as<std::string>().empty() || (vm.count("preview-map") && vm.count("preview-save")) || vm.count("testmap")
 		|| vm.count("testsave") || vm.count("headless") || vm.count("onlyAI") || vm.count("spectate")
-		|| vm.count("autoSkip") || vm.count("donotstartserver")))
+		|| vm.count("autoSkip") || (vm.count("donotstartserver") && !vm.count("preview-world-day"))))
 	{
-		std::cerr << "--preview-map requires a map and a local human-controlled graphical session" << std::endl;
+		std::cerr << previewOption << " requires a local human-controlled graphical session" << std::endl;
+		return 1;
+	}
+	if(vm.count("preview-peer") && (!vm.count(previewOption) || !vm.count("serverport") || vm["serverport"].as<si64>() == 0
+		|| vm.count("preview-join")))
+	{
+		std::cerr << "--preview-peer requires --preview-map or --preview-save and a nonzero --serverport" << std::endl;
+		return 1;
+	}
+	if(vm.count("preview-world-day") && (!vm.count("preview-peer") || !vm.count("preview-map") || vm.count("preview-sequential")
+		|| vm["preview-world-day"].as<si64>() < 5 || vm["preview-world-day"].as<si64>() > 3600))
+	{
+		std::cerr << "--preview-world-day requires --preview-peer, --preview-map and 5 to 3600 seconds" << std::endl;
+		return 1;
+	}
+	if(vm.count("preview-sequential") && !vm.count("preview-peer"))
+	{
+		std::cerr << "--preview-sequential requires --preview-peer" << std::endl;
+		return 1;
+	}
+	if(vm.count("preview-join") && (vm["preview-join"].as<si64>() < 1 || vm["preview-join"].as<si64>() > 65535
+		|| vm.count(previewOption) || vm.count("testmap") || vm.count("testsave") || vm.count("headless")
+		|| vm.count("onlyAI") || vm.count("spectate") || vm.count("autoSkip")))
+	{
+		std::cerr << "--preview-join requires a loopback port and a graphical human-controlled session" << std::endl;
 		return 1;
 	}
 	if(vm.count("testseed"))
@@ -428,6 +458,10 @@ int main(int argc, char * argv[])
 		session["autoSkip"].Bool()  = vm.count("autoSkip");
 		session["oneGoodAI"].Bool() = vm.count("oneGoodAI");
 		session["aiSolo"].Bool() = false;
+		session["previewPeer"].Bool() = vm.count("preview-peer");
+		session["previewWorldDay"].Integer() = vm.count("preview-world-day") ? vm["preview-world-day"].as<si64>() : 0;
+		session["previewSequential"].Bool() = vm.count("preview-sequential");
+		session["previewGuest"].Bool() = vm.count("preview-join");
 	
 		if(vm.count("testmap"))
 		{
@@ -435,12 +469,16 @@ int main(int argc, char * argv[])
 			session["onlyai"].Bool() = true;
 			GAME->server().debugStartTest(session["testmap"].String(), false);
 		}
-		else if(vm.count("preview-map"))
+		else if(vm.count(previewOption))
 		{
 			session["onlyai"].Bool() = false;
 			session["headless"].Bool() = false;
 			session["spectate"].Bool() = false;
-			GAME->server().debugStartTest(vm["preview-map"].as<std::string>(), false);
+			GAME->server().debugStartTest(vm[previewOption].as<std::string>(), vm.count("preview-save") != 0);
+		}
+		else if(vm.count("preview-join"))
+		{
+			GAME->server().debugJoinPreview(static_cast<uint16_t>(vm["preview-join"].as<si64>()));
 		}
 		else if(vm.count("testsave"))
 		{

@@ -417,6 +417,14 @@ CSelectableComponent::CSelectableComponent(ComponentType Type, ComponentSubType 
 	init();
 }
 
+CSelectableComponent::CSelectableComponent(ComponentType type, ComponentSubType subtype, const std::string & subtitle)
+	: CComponent(type, subtype, subtitle)
+{
+	setRedrawParent(true);
+	addUsedEvents(LCLICK | DOUBLECLICK | KEYBOARD);
+	init();
+}
+
 void CSelectableComponent::select(bool on)
 {
 	if(on != selected)

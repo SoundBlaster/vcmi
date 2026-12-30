@@ -120,6 +120,22 @@ std::shared_ptr<IImage> MapViewCache::getOverlayImageForTile(const std::shared_p
 	return nullptr;
 }
 
+void MapViewCache::invalidateTerrain(const std::set<int3> & tiles)
+{
+	for(const auto & p : tiles)
+	{
+		if(p.z != cachedLevel)
+			continue;
+		// The tile to the south may draw part of this road.
+		for(int y = p.y; y <= p.y+1; ++y)
+		{
+			auto & entry = terrainChecksum[p.x % terrainChecksum.shape()[0]][y % terrainChecksum.shape()[1]];
+			if(entry.tileX == p.x && entry.tileY == y)
+				entry = TileChecksum{};
+		}
+	}
+}
+
 void MapViewCache::invalidate(const std::shared_ptr<IMapRendererContext> & context, const ObjectInstanceID & object)
 {
 	for(size_t cacheY = 0; cacheY < terrainChecksum.shape()[1]; ++cacheY)

@@ -41,6 +41,7 @@
 #include "mainmenu/CStatisticScreen.h"
 
 #include "mapView/mapHandler.h"
+#include "mapView/MapViewObservation.h"
 
 #include "media/IMusicPlayer.h"
 #include "media/ISoundPlayer.h"
@@ -105,6 +106,8 @@
 #include "../lib/mapObjects/ObjectTemplate.h"
 
 #include "../lib/mapping/CMap.h"
+#include "../lib/mapping/TownDiplomacy.h"
+#include "../lib/networkPacks/SharedWorldOrder.h"
 #include "../lib/mapping/CMapHeader.h"
 #include "../lib/mapping/MapTopology.h"
 
@@ -288,12 +291,12 @@ void CPlayerInterface::yourTurn(QuestionID questionID)
 		if (info.second.isControlledByHuman())
 			humanPlayersCount++;
 
-	bool hotseatWait = humanPlayersCount > 1;
+	bool hotseatWait = !worldNumber && humanPlayersCount > 1;
 
 		GAME->setInterfaceInstance(this);
 
 		NotificationHandler::notify("Your turn");
-		if(settings["general"]["startTurnAutosave"].Bool())
+		if(!worldNumber && settings["general"]["startTurnAutosave"].Bool())
 		{
 			performAutosave();
 		}
@@ -335,7 +338,7 @@ void CPlayerInterface::acceptTurn(QuestionID questionID, bool hotseatWait)
 	}
 
 	// warn player if he has no town
-	if (cb->howManyTowns() == 0)
+	if (!worldNumber && cb->howManyTowns() == 0 && !TownDiplomacy::independent(*GAME->map().getMap(), cb->getPlayerID().value()))
 	{
 		auto playerColor = cb->getPlayerID().value();
 
@@ -440,6 +443,15 @@ void CPlayerInterface::heroCreated(const CGHeroInstance * hero)
 }
 void CPlayerInterface::openTownWindow(const CGTownInstance * town)
 {
+	if(worldNumber && (SharedWorld::townOwner(*GAME->map().getMap(), town->id) != worldNumber || worldStatus()["pending"].Integer()))
+		return;
+
+	if(town->getOwner() != playerID && TownDiplomacy::enabled(*GAME->map().getMap()))
+	{
+		adventureInt->showInfoBoxMessage({}, GAME->translator().translate("vcmi.townGate.approach"), 4500);
+		return;
+	}
+
 	if(castleInt)
 		castleInt->close();
 
@@ -978,9 +990,10 @@ void CPlayerInterface::showInfoDialog(EInfoWindowMode type, const std::string &t
 	EVENT_HANDLER_CALLED_BY_CLIENT;
 
 	bool autoTryHover = settings["gameTweaks"]["infoBarPick"].Bool() && type == EInfoWindowMode::AUTO;
+	const bool passiveNotification = type == EInfoWindowMode::NOTIFICATION;
 	auto timer = type == EInfoWindowMode::INFO ? 3000 : 4500; //Implement long info windows like in HD mod
 
-	if(autoTryHover || type == EInfoWindowMode::INFO)
+	if(autoTryHover || type == EInfoWindowMode::INFO || passiveNotification)
 	{
 		auto showInfoBox = [this, components, text, timer, soundID](bool abortMovement)
 		{
@@ -1004,9 +1017,12 @@ void CPlayerInterface::showInfoDialog(EInfoWindowMode type, const std::string &t
 			return;
 		}
 
-		waitWhileDialog(); //Fix for mantis #98
-		closeActiveLevelUpDialog();
-		showInfoBox(true);
+		if(!passiveNotification)
+		{
+			waitWhileDialog(); //Fix for mantis #98
+			closeActiveLevelUpDialog();
+		}
+		showInfoBox(!passiveNotification);
 		return;
 	}
 
@@ -1143,6 +1159,63 @@ void CPlayerInterface::showBlockingDialog(const std::string &text, const std::ve
 		intComps[0]->clickPressed(ENGINE->getCursorPosition());
 		intComps[0]->clickReleased(ENGINE->getCursorPosition());
 	}
+}
+
+void CPlayerInterface::showTownGateDialog(const BlockingDialog & dialog)
+{
+	EVENT_HANDLER_CALLED_BY_CLIENT;
+	movementController->requestMovementAbort();
+	const auto text = dialog.text.toString(&GAME->translator());
+	const auto questionID = dialog.questionID;
+	queueTownGateDialog(questionID, [this, text, questionID, selection = dialog.selection(), allowAttack = dialog.components.size() > 1]()
+	{
+		showingDialog->setBusy();
+		if(selection)
+		{
+			std::vector<std::shared_ptr<CSelectableComponent>> choices;
+			choices.push_back(std::make_shared<CSelectableComponent>(ComponentType::RESOURCE, GameResID(GameResID::GOLD), GAME->translator().translate("vcmi.townGate.peacefulVisit")));
+			if(allowAttack)
+				choices.push_back(std::make_shared<CSelectableComponent>(ComponentType::PRIM_SKILL, PrimarySkill::ATTACK, GAME->translator().translate("vcmi.townGate.attack")));
+			CInfoWindow::TButtonsInfo buttons = {{AnimationPath::builtin("IOKAY.DEF"), nullptr}, {AnimationPath::builtin("ICANCEL.DEF"), nullptr}};
+			auto window = std::make_shared<CSelWindow>(text, playerID, 50, choices, buttons, questionID);
+			townGateWindow = window;
+			ENGINE->windows().pushWindow(window);
+			choices.front()->clickPressed(ENGINE->getCursorPosition());
+			choices.front()->clickReleased(ENGINE->getCursorPosition());
+		}
+		else
+		{
+			CInfoWindow::showYesNoDialog(text, {}, [this, questionID](){ cb->selectionMade(1, questionID); }, [this, questionID](){ cb->selectionMade(0, questionID); }, playerID, 0, questionID);
+			townGateWindow = ENGINE->windows().topWindow<CInfoWindow>();
+		}
+	});
+}
+
+void CPlayerInterface::showGuestMarketWindow(ObjectInstanceID town, ObjectInstanceID hero, QuestionID questionID)
+{
+	EVENT_HANDLER_CALLED_BY_CLIENT;
+	queueTownGateDialog(questionID, [this, town, hero, questionID]()
+	{
+		const auto * market = cb->getMarket(town);
+		const auto * visitor = cb->getHero(hero);
+		if(!market || !visitor || !market->allowsTrade(EMarketMode::RESOURCE_RESOURCE))
+		{
+			cb->selectionMade(0, questionID);
+			return;
+		}
+		adventureInt->replaceInfoBoxMessage(GAME->translator().translate("vcmi.townGate.visitGranted"), 3000);
+		showingDialog->setBusy();
+		auto window = std::make_shared<CMarketWindow>(market, visitor, [this, questionID]()
+		{
+			if(findPendingDialog(questionID) != dialogs.end())
+			{
+				cb->selectionMade(0, questionID);
+				adventureInt->replaceInfoBoxMessage(GAME->translator().translate("vcmi.townGate.visitEnded"), 3000);
+			}
+		}, EMarketMode::RESOURCE_RESOURCE);
+		townGateWindow = window;
+		ENGINE->windows().pushWindow(window);
+	});
 }
 
 void CPlayerInterface::showTeleportDialog(const CGHeroInstance * hero, TeleportChannelID channel, TTeleportExitsList exits, bool impassable, QuestionID questionID)
@@ -1290,6 +1363,15 @@ void CPlayerInterface::moveHero( const CGHeroInstance *h, const CGPath& path )
 	if (localState->isHeroSleeping(h))
 		localState->setHeroAwaken(h);
 
+	if(worldNumber && path.hasNextNode())
+		for(const auto * town : localState->getOwnedTowns())
+			if(path.nextNode().coord == town->visitablePos())
+			{
+				localState->erasePath(h);
+				openTownWindow(town);
+				return;
+			}
+
 	movementController->requestMovementStart(h, path);
 }
 
@@ -1313,6 +1395,8 @@ void CPlayerInterface::showGarrisonDialog(const CArmedInstance * up, const CGHer
 
 void CPlayerInterface::requestSent(const CPackForServer * pack, int requestID)
 {
+	if(const auto * order = dynamic_cast<const SharedWorldOrder *>(pack); order && order->action == SharedWorldOrder::Action::Step)
+		movementController->onMoveHeroRequestSent(order->hero, requestID);
 	if(const auto * movement = dynamic_cast<const MoveHero *>(pack))
 		movementController->onMoveHeroRequestSent(movement->hid, requestID);
 	if(const auto * answer = dynamic_cast<const QuestionAnswer *>(pack))
@@ -1321,7 +1405,8 @@ void CPlayerInterface::requestSent(const CPackForServer * pack, int requestID)
 
 void CPlayerInterface::requestRealized( PackageApplied *pa )
 {
-	if(pa->packType == CTypeList::getInstance().getTypeID<MoveHero>(nullptr))
+	if(pa->packType == CTypeList::getInstance().getTypeID<MoveHero>(nullptr)
+		|| pa->packType == CTypeList::getInstance().getTypeID<SharedWorldOrder>(nullptr))
 		movementController->onMoveHeroRequestApplied(pa->requestID, pa->result);
 
 	if(pa->packType == CTypeList::getInstance().getTypeID<QuestionAnswer>(nullptr))
@@ -1356,6 +1441,25 @@ void CPlayerInterface::questionResolved(QuestionID questionID)
 	auto dialog = findPendingDialog(questionID);
 	if(dialog == dialogs.end())
 		return;
+	if(dialog->isTownGateDialog())
+	{
+		const bool displayed = dialog->state == PendingDialog::State::AwaitingQuestionResolution;
+		dialogs.erase(dialog);
+		if(displayed)
+		{
+			if(auto window = townGateWindow.lock(); window && vstd::contains(ENGINE->windows().findWindows<WindowBase>(), window))
+			{
+				while(!ENGINE->windows().isTopWindow(window))
+					ENGINE->windows().popWindows(1);
+				window->close();
+			}
+			townGateWindow.reset();
+			showingDialog->setFree();
+			delayQueuedDialogsUntilInputSettles = true;
+		}
+		tryShowNextPendingDialog();
+		return;
+	}
 
 	const bool wasFront = dialog == dialogs.begin();
 	const bool wasLevelUpDialog = dialog->isLevelUpDialog();
@@ -1407,7 +1511,7 @@ void CPlayerInterface::beforeObjectPropertyChanged(const SetObjectProperty * sop
 		{
 			auto town = static_cast<const CGTownInstance *>(obj);
 
-			if(obj->tempOwner == playerID)
+			if(obj->tempOwner == playerID && (!worldNumber || vstd::contains(localState->getOwnedTowns(), town)))
 			{
 				localState->removeOwnedTown(town);
 				adventureInt->onTownChanged(town);
@@ -1431,7 +1535,7 @@ void CPlayerInterface::objectPropertyChanged(const SetObjectProperty * sop)
 		{
 			auto town = static_cast<const CGTownInstance *>(obj);
 
-			if(obj->tempOwner == playerID)
+			if(obj->tempOwner == playerID && (!worldNumber || SharedWorld::townOwner(*GAME->map().getMap(), town->id) == worldNumber))
 			{
 				localState->addOwnedTown(town);
 				adventureInt->onTownChanged(town);
@@ -1444,12 +1548,63 @@ void CPlayerInterface::objectPropertyChanged(const SetObjectProperty * sop)
 		FowTilesType upos(pos.begin(), pos.end());
 		adventureInt->onMapTilesChanged(upos);
 
-		assert(cb->getTownsInfo().size() == localState->getOwnedTowns().size());
+		assert(worldNumber || cb->getTownsInfo().size() == localState->getOwnedTowns().size());
+	}
+}
+
+const JsonNode & CPlayerInterface::worldStatus() const
+{
+	return SharedWorld::read(*GAME->map().getMap(), SharedWorld::statusKey);
+}
+
+void CPlayerInterface::sendWorldOrder(std::optional<int3> destination)
+{
+	const auto * hero = localState->getCurrentHero();
+	if(!worldNumber || !makingTurn || !hero || hero->id != worldHero || worldStatus()["pending"].Integer())
+		return;
+	SharedWorldOrder order;
+	order.action = destination ? SharedWorldOrder::Action::Step : SharedWorldOrder::Action::BuyMarch;
+	order.hero = hero->id;
+	order.day = cb->getCalendar().getCurrentDay();
+	order.origin = hero->visitablePos();
+	order.destination = destination.value_or(order.origin);
+	GAME->server().client->sendRequest(order, playerID, false);
+}
+
+void CPlayerInterface::worldDawn()
+{
+	if(!worldNumber || !makingTurn)
+		return;
+	if(isHeroMoving())
+		movementController->requestMovementAbort();
+	if(const auto * hero = localState->getCurrentHero())
+	{
+		localState->erasePath(hero);
+		adventureInt->onHeroChanged(hero);
 	}
 }
 
 void CPlayerInterface::initializeHeroTownList()
 {
+	if(settings["session"]["previewGuest"].Bool() || settings["session"]["previewWorldDay"].Integer() > 0)
+	{
+		const auto & roster = SharedWorld::read(*GAME->map().getMap(), SharedWorld::rosterKey);
+		const auto & slot = roster[std::to_string(static_cast<int>(GAME->server().myFirstId()))];
+		if(!slot.isNull())
+		{
+			worldNumber = slot["number"].Integer();
+			worldHero = ObjectInstanceID(slot["hero"].Integer());
+			const auto heroes = cb->getHeroesInfo();
+			const auto it = std::ranges::find_if(heroes, [this](const auto * hero)
+			{
+				return hero->id == worldHero && !hero->isGarrisoned();
+			});
+			if(it == heroes.end())
+				throw std::runtime_error("Missing world preview hero");
+			localState->addWanderingHero(*it);
+		}
+	}
+
 	if(localState->getWanderingHeroes().empty())
 	{
 		for(auto & hero : cb->getHeroesInfo())
@@ -1461,9 +1616,13 @@ void CPlayerInterface::initializeHeroTownList()
 
 	if(localState->getOwnedTowns().empty())
 	{
-		for(auto & town : cb->getTownsInfo())
-			localState->addOwnedTown(town);
+		for(const auto * town : cb->getTownsInfo())
+			if(!worldNumber || SharedWorld::townOwner(*GAME->map().getMap(), town->id) == worldNumber)
+				localState->addOwnedTown(town);
 	}
+
+	if(worldNumber)
+		return;
 
 	const std::optional<PlayerColor> callbackPlayer = cb->getPlayerID();
 	const PlayerColor localStatePlayer = callbackPlayer.value_or(playerID);
@@ -1613,6 +1772,8 @@ void CPlayerInterface::playerBlocked(int reason, bool start)
 void CPlayerInterface::update()
 {
 	tryShowNextPendingDialog();
+	// Modal windows suspend MapView::show() and MapView::tick().
+	updatePatrolState(*this);
 }
 
 void CPlayerInterface::endNetwork()
@@ -1966,6 +2127,16 @@ void CPlayerInterface::queueLevelUpDialog(QuestionID questionID, bool moreLevels
 	tryShowNextPendingDialog();
 }
 
+void CPlayerInterface::queueTownGateDialog(QuestionID questionID, std::function<void()> showCallback)
+{
+	PendingDialog dialog;
+	dialog.questionID = questionID;
+	dialog.blockingPolicy = PendingDialog::Type::TownGate;
+	dialog.showCallback = std::move(showCallback);
+	dialogs.push_back(std::move(dialog));
+	tryShowNextPendingDialog();
+}
+
 std::list<CPlayerInterface::PendingDialog>::iterator CPlayerInterface::firstNonLevelUpDialog()
 {
 	return std::find_if(dialogs.begin(), dialogs.end(), [](const PendingDialog & dialog)
@@ -1994,13 +2165,13 @@ void CPlayerInterface::tryShowNextPendingDialog()
 		auto & dialog = dialogs.front();
 		// Level-up dialogs currently mean hero/commander level-up prompts.
 		// Keep showing those even after makingTurn becomes false, but stop normal queued dialogs.
-		if(!makingTurn && !dialog.isLevelUpDialog())
+		if(!makingTurn && !dialog.waitsForResolution())
 			return;
 
 		if(dialog.state != PendingDialog::State::Queued)
 			return;
 
-		if(dialog.isLevelUpDialog() && GAME->map().hasOngoingAnimations())
+		if(dialog.waitsForResolution() && GAME->map().hasOngoingAnimations())
 			return;
 
 		if(!dialog.isLevelUpDialog())
@@ -2010,7 +2181,7 @@ void CPlayerInterface::tryShowNextPendingDialog()
 		}
 
 		dialog.showCallback();
-		if(dialog.isLevelUpDialog())
+		if(dialog.waitsForResolution())
 		{
 			dialog.state = PendingDialog::State::AwaitingQuestionResolution;
 			return;

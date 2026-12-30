@@ -21,6 +21,8 @@
 #include "../GameInstance.h"
 #include "../gui/Shortcut.h"
 #include "../mapView/MapView.h"
+#include "../mapView/mapHandler.h"
+#include "../windows/TownDiplomacyWindow.h"
 #include "render/AssetGenerator.h"
 #include "render/IImage.h"
 #include "render/IRenderHandler.h"
@@ -35,9 +37,124 @@
 #include "../../lib/callback/CCallback.h"
 #include "../../lib/constants/StringConstants.h"
 #include "../../lib/mapping/CMapHeader.h"
+#include "../../lib/mapping/CMap.h"
+#include "../../lib/mapping/TownDiplomacy.h"
 #include "../../lib/filesystem/ResourcePath.h"
 #include "../../lib/entities/ResourceTypeHandler.h"
 #include "../../lib/MapLayerHandler.h"
+
+#include "render/Canvas.h"
+#include "render/Colors.h"
+#include "render/EFont.h"
+#include "render/IFont.h"
+#include "../gui/TextAlignment.h"
+#include "../../lib/networkPacks/SharedWorldOrder.h"
+#include "../../lib/mapObjects/CGHeroInstance.h"
+
+namespace
+{
+class WorldPanel final : public CIntObject
+{
+public:
+	WorldPanel() : CIntObject(LCLICK, Point(13, 13))
+	{
+		pos.w = 356;
+		pos.h = 108;
+	}
+
+	void clickReleased(const Point & cursor, bool lastActivated) override
+	{
+		if(!lastActivated || GAME->interface()->isHeroMoving())
+			return;
+		const auto & towns = GAME->interface()->localState->getOwnedTowns();
+		if(!towns.empty() && cursor.y >= pos.y + 108 && cursor.y < pos.y + 134)
+			GAME->interface()->openTownWindow(towns.front());
+		else if(cursor.x >= pos.x + 224 && cursor.y < pos.y + 79 && !GAME->interface()->worldStatus()["bought"].Bool())
+			GAME->interface()->sendWorldOrder(std::nullopt);
+	}
+
+	void show(Canvas & to) override
+	{
+		showAll(to);
+	}
+
+	void showAll(Canvas & to) override
+	{
+		const auto * player = GAME->interface();
+		if(!player || !player->worldNumber)
+			return;
+		const auto & status = player->worldStatus();
+		const auto label = [](const std::string & key){ return GAME->translator().translate("vcmi.world." + key); };
+		const auto number = std::to_string(player->worldNumber);
+		const auto online = std::to_string(status["online"].Integer());
+		const auto owner = status["owner"].Integer();
+		const bool hasTown = !player->localState->getOwnedTowns().empty();
+		const auto & passage = status["passage"].String();
+		pos.h = (hasTown ? 140 : 108) + (passage.empty() ? 0 : 24);
+		const auto pos0 = pos.topLeft();
+		const auto gold = ColorRGBA(247, 204, 110);
+		to.drawColor(pos, ColorRGBA(24, 26, 35));
+		to.drawBorder(pos, ColorRGBA(150, 117, 68), 2);
+		to.drawText(pos0 + Point(10, 6), FONT_SMALL, gold, ETextAlignment::TOPLEFT,
+			label("player") + " " + number + "    " + label("online") + " " + online + "/" + std::to_string(SharedWorld::playerCount));
+		to.drawText(pos0 + Point(10, 25), FONT_SMALL, Colors::WHITE, ETextAlignment::TOPLEFT,
+			label("dawn") + " " + std::to_string(status["seconds"].Integer()) + " " + label("seconds"));
+		to.drawText(pos0 + Point(10, 44), FONT_SMALL, Colors::WHITE, ETextAlignment::TOPLEFT,
+			(owner ? label("mine") + " " + std::to_string(owner) : label("free")));
+		if(const auto * hero = player->localState->getCurrentHero())
+		{
+			const bool blocked = status["blocked"].Bool();
+			const bool busy = blocked && status["busy"].Bool();
+			const bool unavailable = busy || (blocked && status["unavailable"].Bool());
+			const auto & visit = status["visit"].String();
+			const auto warning = ColorRGBA(255, 166, 127);
+			to.drawText(pos0 + Point(10, 63), FONT_SMALL, blocked && !unavailable ? warning : Colors::WHITE, ETextAlignment::TOPLEFT,
+				label(blocked && !unavailable ? "blocked" : "moves") + " " + std::to_string(hero->movementPointsRemaining()));
+			to.drawColor(Rect(pos.x + 6, pos.y + 82, 344, 1), ColorRGBA(102, 84, 60));
+			if(unavailable || status["expired"].Bool())
+			{
+				const auto seconds = status["reservedSeconds"].Integer();
+				auto message = label(unavailable ? "unavailable" : "expired");
+				if(busy)
+					message = seconds > 0 ? label("reserved") + " " + std::to_string(seconds) + " " + label("seconds") : label("busy");
+				to.drawText(pos0 + Point(10, 85), FONT_SMALL, warning, ETextAlignment::TOPLEFT, message);
+			}
+			else
+			{
+				const auto & font = ENGINE->renderHandler().loadFont(FONT_SMALL);
+				const auto stats = visit == "vcmi.world.guildVisit" || visit == "vcmi.world.rested"
+					? label("mana") + " " + std::to_string(hero->mana) + "/" + std::to_string(hero->manaLimit())
+					: label("luck") + " " + std::to_string(hero->luckVal()) + "   " + label("morale") + " " + std::to_string(hero->moraleVal());
+				const auto name = visit.empty() ? std::string() : GAME->translator().translate(visit);
+				const int statsX = pos.w - 10 - static_cast<int>(font->getStringWidth(stats));
+				if(!name.empty())
+					to.drawText(pos0 + Point(10, 85), FONT_SMALL, gold, ETextAlignment::TOPLEFT, name);
+				if(static_cast<int>(font->getStringWidth(name)) + 16 < statsX)
+					to.drawText(pos0 + Point(statsX, 85), FONT_SMALL, Colors::WHITE, ETextAlignment::TOPLEFT, stats);
+			}
+		}
+		if(!passage.empty())
+			to.drawText(pos0 + Point(10, pos.h - 22), FONT_SMALL, gold, ETextAlignment::TOPLEFT, label("passage") + " " + passage);
+		if(hasTown)
+		{
+			const Rect townButton(pos.x + 6, pos.y + 108, pos.w - 12, 26);
+			to.drawColor(townButton, ColorRGBA(46, 63, 77));
+			to.drawBorder(townButton, gold);
+			to.drawText(pos0 + Point(15, 112), FONT_SMALL, Colors::WHITE, ETextAlignment::TOPLEFT, label("enterTown"));
+			const auto income = "+" + std::to_string(status["townGold"].Integer()) + " " + label("perDay");
+			const auto & font = ENGINE->renderHandler().loadFont(FONT_SMALL);
+			const int left = pos.w - 15 - static_cast<int>(font->getStringWidth(income));
+			to.drawText(pos0 + Point(left, 112), FONT_SMALL, gold, ETextAlignment::TOPLEFT, income);
+		}
+		const bool bought = status["bought"].Bool();
+		const Rect button(pos.x + 224, pos.y + 6, 126, 73);
+		to.drawColor(button, bought ? ColorRGBA(49, 53, 54) : ColorRGBA(32, 84, 68));
+		to.drawBorder(button, bought ? ColorRGBA(115, 110, 99) : gold);
+		to.drawText(pos0 + Point(287, 32), FONT_SMALL, Colors::WHITE, ETextAlignment::CENTER, label("march") + " +" + std::to_string(SharedWorld::extraMovement));
+		to.drawText(pos0 + Point(287, 52), FONT_SMALL, gold, ETextAlignment::CENTER, bought ? label("bought") : std::to_string(SharedWorld::marchPrice) + " " + label("gold"));
+	}
+};
+}
 
 AdventureMapWidget::AdventureMapWidget( std::shared_ptr<AdventureMapShortcuts> shortcuts )
 	: shortcuts(shortcuts)
@@ -71,6 +188,23 @@ AdventureMapWidget::AdventureMapWidget( std::shared_ptr<AdventureMapShortcuts> s
 
 	build(config);
 	addUsedEvents(KEYBOARD);
+
+	if(GAME->interface() && GAME->interface()->worldNumber)
+	{
+		OBJECT_CONSTRUCTION;
+		worldPanel = std::make_shared<WorldPanel>();
+	}
+	else if(TownDiplomacy::enabled(*GAME->map().getMap()))
+	{
+		OBJECT_CONSTRUCTION;
+		townDiplomacyOverlay = std::make_shared<CAdventureMapOverlayWidget>();
+		{
+			OBJECT_CONSTRUCTION_TARGETED(townDiplomacyOverlay.get());
+			townDiplomacyButton = std::make_shared<CButton>(Point(16, 16), AnimationPath::builtin("settingsWindow/button80"),
+				CButton::tooltip(GAME->translator().translate("vcmi.townGate.diplomacyTitle")), showTownDiplomacy);
+		}
+		updateTownDiplomacyButton();
+	}
 
 	updateMapLayerButtonIcon();
 	updateMapLayerButtonsHelp();
@@ -518,6 +652,30 @@ void AdventureMapWidget::updateActiveState()
 		setShortcutBlocked(entry.shortcut, !entry.isEnabled);
 
 	updateMapLayerButtonsHelp();
+	updateTownDiplomacyButton();
+}
+
+void AdventureMapWidget::updateTownDiplomacyButton()
+{
+	if(!townDiplomacyButton || !GAME->interface() || !GAME->interface()->cb)
+		return;
+	const auto & map = *GAME->map().getMap();
+	const auto player = GAME->interface()->playerID;
+	const auto day = GAME->interface()->cb->getCalendar().getCurrentDay();
+	const TownDiplomacy::GateState state(map);
+	const auto count = std::count_if(state.invitations.begin(), state.invitations.end(), [&](const TownDiplomacy::Invitation & invitation)
+	{
+		return invitation.isCurrent(map, day) && ((invitation.host == player && !invitation.approved)
+			|| (invitation.visitor == player && invitation.approved));
+	});
+	auto label = GAME->translator().translate("vcmi.townGate.button");
+	if(count)
+		label += " (" + std::to_string(count) + ")";
+	if(label == townDiplomacyLabel)
+		return;
+	townDiplomacyLabel = label;
+	townDiplomacyButton->setTextOverlay(label, FONT_SMALL, count ? Colors::YELLOW : Colors::WHITE);
+	townDiplomacyButton->redraw();
 }
 
 void AdventureMapWidget::updateMapLayerButtonsHelp()

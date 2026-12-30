@@ -9,6 +9,7 @@
 #include "DiagnosticCommandChannel.h"
 #include "DiagnosticTextCommand.h"
 #include "../GameEngine.h"
+#include "../hd2d/HdMenu.h"
 #include "EventDispatcher.h"
 #include "Shortcut.h"
 #include "events/InputHandler.h"
@@ -46,6 +47,7 @@ bool dispatchDiagnosticCommand(const std::string & command)
 	if(kind != "shortcut" || !(stream >> value) || (stream >> extra))
 		return false;
 	static const std::map<std::string, EShortcut> shortcuts = {
+		{"toggle-3d", EShortcut::HD2D_PICTURE}, {"3d-settings", EShortcut::HD2D_SETTINGS},
 		{"cast", EShortcut::ADVENTURE_CAST_SPELL}, {"return", EShortcut::GLOBAL_RETURN}, {"backspace", EShortcut::GLOBAL_BACKSPACE},
 		{"quick-save", EShortcut::ADVENTURE_QUICK_SAVE}, {"quick-load", EShortcut::ADVENTURE_QUICK_LOAD},
 		{"accept", EShortcut::GLOBAL_ACCEPT}, {"north", EShortcut::ADVENTURE_MOVE_HERO_NN},
@@ -57,6 +59,7 @@ bool dispatchDiagnosticCommand(const std::string & command)
 	const auto it = shortcuts.find(value);
 	if(it == shortcuts.end())
 		return false;
+	hd2d::menuKeys({it->second});
 	ENGINE->events().dispatchShortcutPressed({it->second});
 	ENGINE->events().dispatchShortcutReleased({it->second});
 	return true;

@@ -177,6 +177,9 @@ private:
 
 	bool enableUiEnhancements;
 	std::shared_ptr<CButton> buttonCampaignSet;
+	std::shared_ptr<CButton> buttonNeuralMap;
+
+	void selectGeneratedMap(const std::string & fileURI);
 
 	size_t getRequiredHumanPlayers() const;
 	bool isMapCompatibleWithLobbyPlayerCount(const ElementInfo & info) const;

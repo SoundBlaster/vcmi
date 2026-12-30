@@ -17,6 +17,7 @@
 #include "processors/TurnOrderProcessor.h"
 #include "activities/ActivityProcessor.h"
 #include "activities/MapActivities.h"
+#include "activities/TownGateActivity.h"
 #include "activities/BattleActivities.h"
 
 #include "../lib/CPlayerState.h"
@@ -286,13 +287,25 @@ void ApplyGhNetPackVisitor::visitTradeOnMarketplace(TradeOnMarketplace & pack)
 		gh.throwAndComplain(connection, "Can not trade - market does not support this trade mode!");
 
 	bool heroCanBeInvalid = false;
+	const auto * gate = gh.activities->activityAs<TownGateActivity>(gh.activities->topActivity(pack.player));
+	const bool guestTrade = gate && gate->permitsTrade(pack);
+	if(guestTrade)
+	{
+		if(pack.r1.size() != 1 || pack.r2.size() != 1 || pack.val.size() != 1)
+			gh.throwAndComplain(connection, "Malformed guest resource trade!");
+		const auto sold = pack.r1.front().as<GameResID>();
+		const auto bought = pack.r2.front().as<GameResID>();
+		if(!sold.hasValue() || !bought.hasValue() || sold == bought || pack.val.front() == 0)
+			gh.throwAndComplain(connection, "Invalid guest resource exchange!");
+	}
 
 	if (pack.mode == EMarketMode::RESOURCE_RESOURCE || pack.mode == EMarketMode::RESOURCE_PLAYER)
 	{
 		// For resource exchange we must use our own market or visit neutral market
 		if (object->getOwner().isValidPlayer())
 		{
-			gh.throwIfWrongOwner(connection, &pack, pack.marketId);
+			if(!guestTrade)
+				gh.throwIfWrongOwner(connection, &pack, pack.marketId);
 			heroCanBeInvalid = true;
 		}
 	}
@@ -453,6 +466,12 @@ void ApplyGhNetPackVisitor::visitQuestionAnswer(QuestionAnswer & pack)
 		gh.throwAndComplain(connection, "Cannot answer a question with id -1!");
 
 	result = gh.answerQuestion(pack.questionID, pack.reply, pack.player);
+}
+
+void ApplyGhNetPackVisitor::visitTownGateAction(TownGateAction & pack)
+{
+	gh.throwIfWrongPlayer(connection, &pack);
+	result = TownGateActivity::handleAction(gh, pack);
 }
 
 void ApplyGhNetPackVisitor::visitSaveLocalState(SaveLocalState & pack)

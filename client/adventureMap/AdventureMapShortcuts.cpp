@@ -73,6 +73,7 @@ void AdventureMapShortcuts::onMapViewMoved(const Rect & visibleArea, int newMapL
 
 std::vector<AdventureMapShortcutState> AdventureMapShortcuts::getShortcuts()
 {
+	const bool world = GAME->interface() && GAME->interface()->worldNumber;
 	std::vector<AdventureMapShortcutState> result = {
 		{ EShortcut::ADVENTURE_KINGDOM_OVERVIEW, optionInMapView(),      [this]() { this->showOverview(); } },
 		{ EShortcut::ADVENTURE_EXIT_WORLD_VIEW,  optionInWorldView(),    [this]() { this->worldViewBack(); } },
@@ -102,14 +103,14 @@ std::vector<AdventureMapShortcutState> AdventureMapShortcuts::getShortcuts()
 		{ EShortcut::ADVENTURE_VIEW_SCENARIO,    optionInMapView(),      [this]() { this->showScenarioInfo(); } },
 		{ EShortcut::ADVENTURE_QUIT_GAME,        optionInMapView(),      [this]() { this->quitGame(); } },
 		{ EShortcut::ADVENTURE_TO_MAIN_MENU,     optionInMapView(),      [this]() { this->toMainMenu(); } },
-		{ EShortcut::ADVENTURE_SAVE_GAME,        optionInMapView() && !GAME->server().isGuest(), [this]() { this->saveGame(); } },
+		{ EShortcut::ADVENTURE_SAVE_GAME,        !world && optionInMapView() && !GAME->server().isGuest(), [this]() { this->saveGame(); } },
 		{ EShortcut::ADVENTURE_NEW_GAME,         optionInMapView(),      [this]() { this->newGame(); } },
-		{ EShortcut::ADVENTURE_LOAD_GAME,        optionInMapView(),      [this]() { this->loadGame(); } },
-		{ EShortcut::ADVENTURE_QUICK_SAVE,       optionIsLocal(),        [this]() { this->quickSaveGame(); } },
-		{ EShortcut::ADVENTURE_QUICK_LOAD,       optionQuickSaveLoad(),  [this]() { this->quickLoadGame(); } },
-		{ EShortcut::ADVENTURE_RESTART_GAME,     optionInMapView(),      [this]() { this->restartGame(); } },
-		{ EShortcut::ADVENTURE_DIG_GRAIL,        optionHeroDig(),        [this]() { this->digGrail(); } },
-		{ EShortcut::ADVENTURE_REPLAY_TURN,      optionReplayTurn(),     [this]() { this->replayTurn(); } },
+		{ EShortcut::ADVENTURE_LOAD_GAME,        !world && optionInMapView(),      [this]() { this->loadGame(); } },
+		{ EShortcut::ADVENTURE_QUICK_SAVE,       !world && optionIsLocal(),        [this]() { this->quickSaveGame(); } },
+		{ EShortcut::ADVENTURE_QUICK_LOAD,       !world && optionQuickSaveLoad(),  [this]() { this->quickLoadGame(); } },
+		{ EShortcut::ADVENTURE_RESTART_GAME,     !world && optionInMapView(),      [this]() { this->restartGame(); } },
+		{ EShortcut::ADVENTURE_DIG_GRAIL,        !world && optionHeroDig(),        [this]() { this->digGrail(); } },
+		{ EShortcut::ADVENTURE_REPLAY_TURN,      !world && optionReplayTurn(),     [this]() { this->replayTurn(); } },
 		{ EShortcut::ADVENTURE_VIEW_PUZZLE,      optionSidePanelActive(),[this]() { this->viewPuzzleMap(); } },
 		{ EShortcut::ADVENTURE_VISIT_OBJECT,     optionCanVisitObject(), [this]() { this->visitObject(); } },
 		{ EShortcut::ADVENTURE_VIEW_SELECTED,    optionInMapView(),      [this]() { this->openObject(); } },
@@ -690,6 +691,8 @@ bool AdventureMapShortcuts::optionHeroAwake()
 
 bool AdventureMapShortcuts::optionCanVisitObject()
 {
+	if(GAME->interface() && GAME->interface()->worldNumber)
+		return false;
 	if (!optionHeroSelected())
 		return false;
 
@@ -706,6 +709,8 @@ bool AdventureMapShortcuts::optionHeroSelected()
 
 bool AdventureMapShortcuts::optionHeroCanCastSpells()
 {
+	if(GAME->interface() && GAME->interface()->worldNumber)
+		return false;
 	return optionHeroSelected() && GAME->interface()->localState->getCurrentHero()->canCastSpells();
 }
 
@@ -725,6 +730,8 @@ bool AdventureMapShortcuts::optionHasNextHero()
 
 bool AdventureMapShortcuts::optionCanEndTurn()
 {
+	if(GAME->interface() && GAME->interface()->worldNumber)
+		return false;
 	return optionInMapView() && GAME->interface()->makingTurn;
 }
 

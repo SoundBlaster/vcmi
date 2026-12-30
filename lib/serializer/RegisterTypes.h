@@ -42,6 +42,8 @@
 #include "../networkPacks/SaveLocalState.h"
 #include "../networkPacks/SetRewardableConfiguration.h"
 #include "../networkPacks/SetScriptVariable.h"
+#include "../networkPacks/GeneratedTerrain.h"
+#include "../networkPacks/SharedWorldOrder.h"
 #include "../networkPacks/SetStackEffect.h"
 
 /// Removed pack, still registered below so that saves and replays recorded before its
@@ -325,4 +327,7 @@ void registerTypes(Serializer &s)
 	s.template registerType<LobbyRequestQuickLoadInfo>(278);
 	s.template registerType<LobbyQuickLoadInfo>(279);
 	s.template registerType<LobbyNextCampaignScenario>(280);
+	s.template registerType<TownGateAction>(281);
+	s.template registerType<SharedWorldOrder>(282);
+	s.template registerType<GeneratedTerrain>(10000);
 }

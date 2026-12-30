@@ -54,7 +54,18 @@ void MainWindow::load()
 		QMessageBox::critical(this, tr("Error starting executable"), QString::fromStdString(e.what()));
 	}
 
+#ifdef WORLDNINE_DEFAULT_HEROES3D
+	// SettingsStorage::init creates settings.json and fills in missing defaults.
+	const bool newProfile = !CResourceHandler::get("config")->existsResource(JsonPath::builtin("config/settings.json"));
+#endif
 	Helper::loadSettings();
+#ifdef WORLDNINE_DEFAULT_HEROES3D
+	if(newProfile)
+	{
+		Settings graphics = settings.write["video"]["graphics3D"];
+		graphics->Bool() = true;
+	}
+#endif
 }
 
 void MainWindow::computeSidePanelSizes()

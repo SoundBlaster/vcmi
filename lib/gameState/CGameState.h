@@ -104,6 +104,7 @@ public:
 	void preInit(const Services * services);
 
 	void init(const IMapService * mapService, StartInfo * si, IGameRandomizer & gameRandomizer, Load::ProgressAccumulator &, bool allowSavingRandomMap = true);
+	void initTownSpells(CGTownInstance & town, vstd::RNG & randomGenerator);
 	void updateOnLoad(const StartInfo & si);
 
 	ui32 day; //total number of days in game

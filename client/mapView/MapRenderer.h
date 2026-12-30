@@ -19,7 +19,9 @@ class CGObjectInstance;
 class CAnimation;
 class IImage;
 class Canvas;
+class Rect;
 class IMapRendererContext;
+class TerrainId;
 struct CGPath;
 struct NeighborTilesInfo;
 enum class EImageBlitMode : uint8_t;
@@ -46,6 +48,11 @@ public:
 class MapRendererTerrain
 {
 	MapTileStorage storage;
+	bool generated;
+	std::map<std::pair<int, int>, std::vector<uint8_t>> groundTextures;
+
+	const std::vector<uint8_t> & groundTexture(TerrainId terrain, uint32_t variant);
+	bool renderGeneratedGround(IMapRendererContext & context, Canvas & target, const int3 & coordinates);
 
 public:
 	MapRendererTerrain();
@@ -135,6 +142,9 @@ class MapRendererObjects
 	/// transparency of the second, always-on-top copy of the active hero
 	static constexpr double activeHeroTransparency = 0.5;
 public:
+	static void drawWorldBadge(Canvas & target, ObjectInstanceID hero, const Point & origin);
+	static void drawIndependentFlag(Canvas & target, const Point & banner, const Rect & bounds, uint8_t alpha);
+
 	/// Special ground objects, which are drawn before the rivers and roads
 	void renderGround(IMapRendererContext & context, Canvas & target, const int3 & coordinates);
 
@@ -186,10 +196,12 @@ class MapRendererPath
 	size_t selectImageReachability(bool reachableToday, size_t imageIndex);
 	size_t selectImageCross(bool reachableToday, const int3 & curr);
 	size_t selectImageArrow(bool reachableToday, const int3 & curr, const int3 & prev, const int3 & next);
-	size_t selectImage(IMapRendererContext & context, const int3 & coordinates);
 
 public:
 	MapRendererPath();
+
+	/// Index of the path image for a tile; not below the number of images if the path does not cross the tile
+	size_t selectImage(IMapRendererContext & context, const int3 & coordinates);
 
 	/// Must be called once per frame before any checksum() or renderTile() call
 	void prepareFrame(IMapRendererContext & context);

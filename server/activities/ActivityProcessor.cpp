@@ -93,6 +93,35 @@ MapObjectVisitActivity * ActivityProcessor::findVisit(ObjectInstanceID object) c
 	return it == activeVisits.end() ? nullptr : it->second;
 }
 
+void ActivityProcessor::completeVisitDuringLevelUp(PlayerColor player)
+{
+	auto & stack = activities.at(player.getNum());
+	if(stack.size() != 3 || stack.at(0)->getType() != ActivityType::MapObjectVisit
+		|| stack.at(1)->getType() != ActivityType::HeroLevelUp
+		|| (stack.back()->getType() != ActivityType::HeroLevelUpDialog && stack.back()->getType() != ActivityType::CommanderLevelUpDialog))
+		throw std::logic_error("Missing visit or skill choice during reward completion");
+
+	{
+		MutationScope mutation(*this);
+		auto visit = stack.front();
+		ActivityStack levels(stack.begin() + 1, stack.end());
+		stack.resize(1);
+		visit->onChildCompleted(levels.front());
+
+		// A batch of rewards may add more experience. The suspended level routine
+		// already checks all outstanding levels after the player picks a skill.
+		while(stack.back() != visit)
+		{
+			if(stack.back()->getType() != ActivityType::HeroLevelUp)
+				throw std::logic_error("Unexpected activity during reward completion");
+			popActivity(player, stack.back());
+		}
+		popActivity(player, visit);
+		stack.swap(levels);
+	}
+	settleIfOutermost();
+}
+
 void ActivityProcessor::registerVisit(MapObjectVisitActivity * visit)
 {
 	assert(visit);

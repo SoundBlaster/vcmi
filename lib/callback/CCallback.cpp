@@ -62,6 +62,11 @@ int CCallback::sendQuestionAnswer(std::optional<int32_t> reply, QuestionID quest
 	return sendRequest(pack);
 }
 
+void CCallback::townGateAction(TownGateAction & pack)
+{
+	sendRequest(pack);
+}
+
 void CCallback::recruitCreatures(const CGDwelling * obj, const CArmedInstance * dst, CreatureID ID, ui32 amount, si32 level)
 {
 	// TODO exception for neutral dwellings shouldn't be hardcoded

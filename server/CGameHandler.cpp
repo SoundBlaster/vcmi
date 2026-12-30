@@ -20,11 +20,17 @@
 #include "processors/HeroPoolProcessor.h"
 #include "processors/NewTurnProcessor.h"
 #include "processors/PlayerMessageProcessor.h"
+#include "processors/FogMinePilot.h"
+#include "processors/NeuralExploration.h"
+#include "../lib/mapping/GeneratedMapState.h"
+#include "../lib/mapping/TownDiplomacy.h"
 #include "processors/TurnOrderProcessor.h"
+#include "processors/SharedWorldPilot.h"
 #include "activities/ActivityProcessor.h"
 #include "activities/LuaScriptActivity.h"
 #include "activities/MapActivities.h"
 #include "activities/SpellActivities.h"
+#include "activities/TownGateActivity.h"
 #include "activities/VisitActivities.h"
 
 #include "../lib/CConfigHandler.h"
@@ -75,6 +81,7 @@
 #include "../lib/mapObjects/Quest.h"
 #include "../lib/mapObjects/TownBuildingInstance.h"
 #include "../lib/mapObjects/CGHeroInstance.h"
+#include "../lib/mapObjects/CGResource.h"
 #include "../lib/mapObjects/CGTownInstance.h"
 #include "../lib/mapObjects/MiscObjects.h"
 #include "../lib/mapObjectConstructors/AObjectTypeHandler.h"
@@ -377,6 +384,11 @@ void CGameHandler::changeSecSkill(const CGHeroInstance * hero, SecondarySkill wh
 
 void CGameHandler::handleClientDisconnection(GameConnectionID connectionID, const std::vector<PlayerConnectionID> & disconnectedPlayerIds)
 {
+	if(sharedWorld)
+	{
+		sharedWorld->disconnect(connectionID);
+		return;
+	}
 	if(gameServer().getState() == EServerState::SHUTDOWN || !gameState().getStartInfo())
 	{
 		assert(0); // game should have shut down before reaching this point!
@@ -420,6 +432,10 @@ void CGameHandler::handleClientDisconnection(GameConnectionID connectionID, cons
 		}
 	}
 
+	for(const auto & player : disconnectedPlayers)
+		if(auto * gate = activities->findSoleActivity<TownGateActivity>(player))
+			gate->finish();
+
 	for (const auto & inGamePlayer : remainingPlayers)
 	{
 		for (const auto & lostPlayer : disconnectedPlayers)
@@ -454,6 +470,12 @@ void CGameHandler::handleReceivedPack(GameConnectionID connection, CPackForServe
 		CTypeList::getInstance().getTypeID(&pack)
 	);
 	gameServer().sendPack(received, connection);
+	if(sharedWorld)
+	{
+		sharedWorld->advance(std::chrono::steady_clock::now());
+		sendPackageResponse(sharedWorld->handle(connection, pack));
+		return;
+	}
 
 	if(isBlockedByActivities(&pack, pack.player))
 	{
@@ -533,6 +555,12 @@ void CGameHandler::init(StartInfo *si, Load::ProgressAccumulator & progressTrack
 	gs->preInit(LIBRARY);
 	logGlobal->info("Gamestate created!");
 	gs->init(&mapService, si, *randomizer, progressTracking);
+	if(GeneratedMapState::enabled(gs->getMap()))
+	{
+		loadExplorationModel();
+		if(GeneratedMapState::seed(gs->getMap())<0)
+			GeneratedMapState::setSeed(gs->getMap(),randomizer->getDefault().nextInt(0,INT32_MAX-1));
+	}
 	const auto * startInfo = gs->getStartInfo();
 	gs->setSaveDirectory(SavegamePath::generateGameDirectoryName(*startInfo, *gs->getMapHeader()));
 	logGlobal->info("Gamestate initialized!");
@@ -1040,6 +1068,7 @@ void CGameHandler::onNewTurn()
 	}
 
 	newTurnProcessor->onNewTurn();
+	TownGateActivity::expireInvitations(*this);
 
 	if (!firstTurn)
 		checkVictoryLossConditionsForAll(); // check for map turn limit
@@ -1054,7 +1083,39 @@ void CGameHandler::onNewTurn()
 
 void CGameHandler::start(bool resume)
 {
+	if(sharedWorld)
+	{
+		sharedWorld->start(std::chrono::steady_clock::now());
+		return;
+	}
 	LOG_TRACE_PARAMS(logGlobal, "resume=%d", resume);
+	if(GeneratedMapState::enabled(gs->getMap()))
+	{
+		loadExplorationModel();
+		if(resume)
+		{
+			GeneratedTerrain refresh;
+			sendAndApply(refresh);
+		}
+		for(const auto & [color, player] : gs->players)
+			for(const auto * hero : player.getHeroes())
+			{
+				std::set<int3> sight;
+				gameInfo().getTilesInRange(sight,hero->getSightCenter(),hero->getSightRadius(),ETileVisibility::REVEALED);
+				generateSight(*this,hero->visitablePos(),sight,true);
+			}
+		if(!resume && settings["session"]["headless"].Bool() && !settings["session"]["testmap"].isNull())
+		{
+			if(const auto * output = std::getenv("VCMI_EXPLORATION_SNAPSHOT"); output && *output)
+			{
+				const auto heroes = gs->getMap().getHeroesOnMap();
+				if(gs->getMap().levels() != 1 || heroes.size() != 1)
+					throw std::runtime_error("Exploration benchmark requires one surface and one hero");
+				const auto * hero = gs->getHero(heroes.front());
+				benchmarkExploration(*this, gs->getMap(), hero->visitablePos(), hero->getSightRadius(), output);
+			}
+		}
+	}
 
 	if (!resume)
 	{
@@ -1068,6 +1129,20 @@ void CGameHandler::start(bool resume)
 
 void CGameHandler::tick(int millisecondsPassed)
 {
+	if(sharedWorld)
+	{
+		sharedWorld->advance(std::chrono::steady_clock::now());
+		return;
+	}
+	if(TownDiplomacy::enabled(gameState().getMap()))
+		for(const auto & player : gameState().players)
+		{
+			if(!player.first.isValidPlayer())
+				continue;
+			auto active = activities->topActivity(player.first);
+			if(auto * gate = activities->activityAs<TownGateActivity>(active))
+				gate->expireIfDue();
+		}
 	turnTimerHandler->update(millisecondsPassed);
 }
 
@@ -1117,7 +1192,18 @@ bool CGameHandler::removeObject(const CGObjectInstance * obj, const PlayerColor 
 	ro.initiator = initiator;
 	heroMovementLayers.erase(obj->id);
 	transientReturnLand.erase(obj->id);
+	const auto * pickup = GeneratedMapState::enabled(gs->getMap()) && initiator.isValidPlayer() ? dynamic_cast<const CGResource *>(obj) : nullptr;
+	const auto name = pickup ? pickup->instanceName : std::string();
+	const int resourceType = pickup ? pickup->resourceID().getNum() : -1;
+	const auto amount = pickup ? pickup->getAmount() : 0;
+	const auto pos = pickup ? pickup->visitablePos() : int3();
+	const bool gateParticipant = dynamic_cast<const CGHeroInstance *>(obj) || dynamic_cast<const CGTownInstance *>(obj);
 	sendAndApply(ro);
+	if(gateParticipant)
+		TownGateActivity::invalidateObject(*this, ro.objectID);
+	if(resourceType >= 0 && !gameInfo().tryGetObj(ro.objectID))
+		logGlobal->debug("GENERATE collected %s type %d amount %d at %s balance %d",name,resourceType,amount,pos.toString(),
+			gameState().getPlayerState(initiator)->getResourceAmount(resourceType));
 
 	checkVictoryLossConditionsForAll(); //e.g. if monster escaped (removing objs after battle is done directly by endBattle, not this function)
 	return true;
@@ -1132,6 +1218,11 @@ void CGameHandler::addQuest(const PlayerColor & player, const QuestInfo & quest)
 }
 
 bool CGameHandler::moveHero(ObjectInstanceID hid, int3 dst, EMovementMode movementMode, bool transit, PlayerColor asker, const EPathfindingLayer & layer)
+{
+	return moveHeroInternal(hid, dst, movementMode, transit, asker, layer, ObjectInstanceID());
+}
+
+bool CGameHandler::moveHeroInternal(ObjectInstanceID hid, int3 dst, EMovementMode movementMode, bool transit, PlayerColor asker, const EPathfindingLayer & layer, ObjectInstanceID confirmedTown)
 {
 	const CGHeroInstance *h = gameInfo().getHero(hid);
 	// not turn of that hero or player can't simply teleport hero (at least not with this function)
@@ -1152,6 +1243,9 @@ bool CGameHandler::moveHero(ObjectInstanceID hid, int3 dst, EMovementMode moveme
 		logGlobal->error("Destination tile is outside the map!");
 		return false;
 	}
+
+	if(GeneratedMapState::enabled(gs->getMap()) && GeneratedMapState::token(gs->getMap(),hmpos)<0)
+		return false;
 
 	const TerrainTile t = *gameInfo().getTile(hmpos);
 	const int3 guardPos = gameState().guardingCreaturePosition(hmpos);
@@ -1206,6 +1300,22 @@ bool CGameHandler::moveHero(ObjectInstanceID hid, int3 dst, EMovementMode moveme
 		sendAndApply(tmh);
 		return false;
 	};
+
+	const CGTownInstance * foreignTown = nullptr;
+	if(TownDiplomacy::enabled(gameState().getMap()))
+	{
+		const auto * town = TownDiplomacy::playerTownAt(gameState().getMap(), hmpos);
+		if(town && town->getOwner() != h->getOwner())
+			foreignTown = town;
+		if(objectToVisit && objectToVisit->getOwner().isValidPlayer() && objectToVisit->getOwner() != h->getOwner())
+			if(TownGateActivity::isProtected(*this, objectToVisit->id))
+				return complainRet("The target is taking part in a guest visit at a town gate!");
+		if(foreignTown && TownGateActivity::isProtected(*this, foreignTown->id))
+			return complainRet("The town is taking part in a guest visit!");
+	}
+	if(confirmedTown.hasValue() && (!foreignTown || foreignTown->id != confirmedTown
+		|| gameInfo().getPlayerRelations(foreignTown->getOwner(), h->getOwner()) != PlayerRelations::ENEMIES))
+		return complainRet("The confirmed town is no longer the destination!");
 
 	const bool requiresLayer = movementMode == EMovementMode::STANDARD && dst != h->pos;
 	const bool hasValidLayer = layer >= EPathfindingLayer::LAND && layer < EPathfindingLayer::NUM_LAYERS;
@@ -1365,6 +1475,17 @@ bool CGameHandler::moveHero(ObjectInstanceID hid, int3 dst, EMovementMode moveme
 	if (transit && !canFly && !(canWalkOnSea && t.isWater()) && !CGTeleport::isTeleport(objectToVisit))
 		return complainRet("Hero cannot transit over this tile!");
 
+	if(foreignTown && !confirmedTown.hasValue() && gameInfo().getPlayerState(h->getOwner())->human)
+	{
+		if(movementMode != EMovementMode::STANDARD || transit || layer != EPathfindingLayer::LAND || h->inBoat() || dst == h->pos)
+			return complainRet("Approach the town gate on foot to choose a visit or an attack!");
+		// Stop before the visit tile. The next action can only be chosen by the hero's owner.
+		tmh.result = TryMoveHero::BLOCKING_VISIT;
+		sendAndApply(tmh);
+		activities->addActivity(std::make_shared<TownGateActivity>(this, *h, *foreignTown));
+		return true;
+	}
+
 	//several generic blocks of code
 
 	// should be called if hero changes tile but before applying TryMoveHero package
@@ -1411,6 +1532,14 @@ bool CGameHandler::moveHero(ObjectInstanceID hid, int3 dst, EMovementMode moveme
 			&& (tmh.movementLayer == EPathfindingLayer::AIR || tmh.movementLayer == EPathfindingLayer::WATER)
 			&& (previousLayer == EPathfindingLayer::LAND || previousLayer == EPathfindingLayer::AUTO)
 			&& gameState().getMap().getTile(origin).isLand();
+		if(result == TryMoveHero::SUCCESS && tmh.start != tmh.end && !tmh.fowRevealed.empty() && h->instanceName == "fog_neural_pilot_hero_1")
+			tryPlaceFogMine(*this, *h, hmpos, tmh.fowRevealed);
+		if(result == TryMoveHero::SUCCESS && tmh.start != tmh.end && GeneratedMapState::enabled(gs->getMap()))
+			{
+			std::set<int3> sight;
+			gameInfo().getTilesInRange(sight,h->getSightCenter()+(tmh.end-tmh.start),h->getSightRadius(),ETileVisibility::REVEALED);
+			generateSight(*this,hmpos,sight,false);
+		}
 		sendAndApply(tmh);
 		if(leftLandForTransit)
 			transientReturnLand[hid] = origin;
@@ -1593,6 +1722,8 @@ void CGameHandler::setOwner(const CGObjectInstance * obj, const PlayerColor owne
 	PlayerColor oldOwner = gameState().getOwner(obj->id);
 
 	setObjPropertyID(obj->id, ObjProperty::OWNER, owner);
+	if(owner != oldOwner && (dynamic_cast<const CGTownInstance *>(obj) || dynamic_cast<const CGHeroInstance *>(obj)))
+		TownGateActivity::invalidateObject(*this, obj->id);
 
 	std::set<PlayerColor> playerColors = {owner, oldOwner};
 	checkVictoryLossConditions(playerColors);
@@ -1743,6 +1874,9 @@ void CGameHandler::giveResource(PlayerColor player, GameResID which, int val)
 void CGameHandler::giveResources(PlayerColor player, const ResourceSet & resources)
 {
 	if (resources.empty())
+		return;
+
+	if(sharedWorld && sharedWorld->creditVisitor(player, resources))
 		return;
 
 	SetResources sr;
@@ -2124,6 +2258,8 @@ void CGameHandler::heroExchange(ObjectInstanceID hero1, ObjectInstanceID hero2)
 
 void CGameHandler::sendAndApply(CPackForClient & pack)
 {
+	if(sharedWorld && sharedWorld->routeVisitPack(pack))
+		return;
 	gameServer().applyPack(pack);
 }
 
@@ -2355,6 +2491,7 @@ void CGameHandler::save(const std::string & filename, PlayerColor playerToNotify
 		save.addChunk(SaveFileFormat::CHUNK_GAMESTATE, game.extractBuffer());
 		const auto saveFile = *CResourceHandler::get("local")->getResourceName(savePath);
 		save.write(saveFile);
+		recordExplorationCheckpoint(map, "save");
 
 		pruneAutosaves(savePath, autosaveCountLimit);
 		LastScenarios::rememberSave(entry);
@@ -2416,6 +2553,7 @@ void CGameHandler::load(const StartInfo &info)
 	logGlobal->info("Game has been successfully loaded!");
 	gs->preInit(LIBRARY);
 	gs->updateOnLoad(info);
+	recordExplorationCheckpoint(gs->getMap(), "load");
 	if(loadedVersion < ESerializationVersion::TOROIDAL_REPLICATED_MOVEMENT_LAYER)
 		for(const auto & [id, entry] : heroMovementLayers)
 			if(auto * hero = gs->getHero(id); hero && hero->visitablePos() == entry.first)
@@ -2888,9 +3026,19 @@ bool CGameHandler::buildStructure(ObjectInstanceID tid, BuildingID requestedID, 
 		switch(requestedBuilding->mode)
 		{
 		case CBuilding::BUILD_NORMAL :
-			if (gameState().canBuildStructure(t, requestedID) != EBuildingState::ALLOWED)
+		{
+			const auto state = gameState().canBuildStructure(t, requestedID);
+			if(sharedWorld)
+			{
+				// NO_RESOURCES is the final check and uses the banner's balance.
+				if((state != EBuildingState::ALLOWED && state != EBuildingState::NO_RESOURCES)
+					|| !sharedWorld->visitorResources(t->getOwner()).canAfford(requestedBuilding->resources))
+					return false;
+			}
+			else if(state != EBuildingState::ALLOWED)
 				COMPLAIN_RET("Cannot build that building!");
 			break;
+		}
 
 		case CBuilding::BUILD_AUTO   :
 		case CBuilding::BUILD_SPECIAL:
@@ -3222,7 +3370,8 @@ bool CGameHandler::recruitCreatures(ObjectInstanceID objid, ObjectInstanceID dst
 
 	SlotID slot = army->getSlotFor(crid);
 
-	if((cram > c->maxAmount(gameInfo().getPlayerState(army->tempOwner)->resources) && complain("Cannot recruit: lack of resources!"))
+	const auto & funds = sharedWorld ? sharedWorld->visitorResources(army->tempOwner) : gameInfo().getPlayerState(army->tempOwner)->resources;
+	if((cram > c->maxAmount(funds) && complain("Cannot recruit: lack of resources!"))
 		|| (cram <= 0 && complain("Cannot recruit: cram <= 0!"))
 		|| (!slot.validSlot() && !warMachine && complain("Cannot recruit: no available slot!")))
 	{
@@ -5125,6 +5274,8 @@ void CGameHandler::setRewardableObjectConfiguration(ObjectInstanceID townInstanc
 
 void CGameHandler::showInfoDialog(InfoWindow * iw)
 {
+	if(sharedWorld && sharedWorld->notifyVisitor(*iw))
+		return;
 	sendAndApply(*iw);
 }
 
@@ -5133,7 +5284,8 @@ vstd::RNG & CGameHandler::getRandomGenerator()
 	return randomizer->getDefault();
 }
 
-std::shared_ptr<CGObjectInstance> CGameHandler::createNewObject(const int3 & visitablePosition, MapObjectID objectID, MapObjectSubID subID)
+std::shared_ptr<CGObjectInstance> CGameHandler::createNewObject(const int3 & visitablePosition, MapObjectID objectID, MapObjectSubID subID,
+	std::shared_ptr<const ObjectTemplate> appearance)
 {
 	TerrainId terrainType = ETerrainId::NONE;
 
@@ -5150,11 +5302,13 @@ std::shared_ptr<CGObjectInstance> CGameHandler::createNewObject(const int3 & vis
 	assert(o->ID == objectID);
 	gs->getMap().generateUniqueInstanceName(o.get());
 
-	assert(!handler.getTemplates(terrainType).empty());
+	assert(appearance || !handler.getTemplates(terrainType).empty());
 	if (handler.getTemplates().empty())
 		throw std::runtime_error("Attempt to create object (" + std::to_string(objectID) + ", " + std::to_string(subID.getNum()) + ") with no templates!");
 
-	if (!handler.getTemplates(terrainType).empty())
+	if (appearance)
+		o->appearance = std::move(appearance);
+	else if (!handler.getTemplates(terrainType).empty())
 		o->appearance = handler.getTemplates(terrainType).front();
 	else
 		o->appearance = handler.getTemplates().front();
@@ -5196,6 +5350,8 @@ void CGameHandler::createHole(const int3 & visitablePosition, PlayerColor initia
 
 void CGameHandler::newObject(std::shared_ptr<CGObjectInstance> object, PlayerColor initiator)
 {
+	if(object->instanceName.empty())
+		gs->getMap().generateUniqueInstanceName(object.get());
 	object->initObj(*randomizer);
 
 	NewObject no;

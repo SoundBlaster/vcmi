@@ -67,6 +67,8 @@ set(test_SRCS
 		map/MapScriptTest.cpp
 		map/MapObjectDrawOrderTest.cpp
 		map/MapTopologyTest.cpp
+		map/NeuralMapGeneratorTest.cpp
+		map/RegionTransformerTest.cpp
 		map/VisitableFromTopTest.cpp
 		map/PlayerFactionsTest.cpp
 		map/ScenarioMetadataTest.cpp
@@ -152,6 +154,7 @@ set(test_SRCS
 		server/battles/TurnOrderTest.cpp
 		server/battles/TransmutationTest.cpp
 		server/battles/WalkActionTest.cpp
+		server/SharedWorldTest.cpp
 		server/activities/ActivityProcessorTest.cpp
 		server/ArmyManagementTest.cpp
 		server/NeutralTownEventsTest.cpp
@@ -334,6 +337,10 @@ foreach(optional_vcmitest_target IN ITEMS vcmiLua EmptyAI StupidAI MMAI TBB::tbb
 	endif()
 endforeach()
 target_link_libraries(vcmitest PRIVATE ${vcmitest_LIBS})
+if(TARGET hd2d)
+	target_sources(vcmitest PRIVATE hd2d/Hd2dTest.cpp)
+	target_link_libraries(vcmitest PRIVATE hd2d)
+endif()
 
 target_include_directories(vcmitest
 		PUBLIC	${CMAKE_CURRENT_SOURCE_DIR}

@@ -131,6 +131,12 @@ void CMapHandler::onAfterHeroDisembark(const CGHeroInstance * obj, const int3 & 
 		observer->onAfterHeroDisembark(obj, from, dest);
 }
 
+void CMapHandler::onTerrainChanged(const std::set<int3> & tiles)
+{
+	for(auto * observer : observers)
+		observer->onTerrainChanged(tiles);
+}
+
 void CMapHandler::onObjectInstantAdd(const CGObjectInstance * obj, const PlayerColor & initiator)
 {
 	for(auto * observer : observers)

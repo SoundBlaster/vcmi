@@ -246,6 +246,7 @@ public:
 	void startScenarioAfterConnection(const ScenarioSelection & selection);
 	bool validateGameStart(bool allowOnlyAI = false) const;
 	void debugStartTest(std::string filename, bool save = false);
+	void debugJoinPreview(uint16_t port);
 
 	void startGameplay(std::shared_ptr<CGameState> gameState);
 	void quickLoadGame();

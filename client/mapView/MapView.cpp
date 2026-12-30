@@ -29,6 +29,7 @@
 #include "../PlayerLocalState.h"
 #include "../gui/WindowHandler.h"
 #include "../widgets/Buttons.h"
+#include "../hd2d/Hd2d.h"
 #include "render/CAnimation.h"
 #include "render/Canvas.h"
 #include "render/Colors.h"
@@ -48,11 +49,66 @@
 #include "MapOverlayLogVisualizer.h"
 
 #include <vstd/DateUtils.h>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace
 {
+std::string formatPlayerState(const CPlayerInterface & interface)
+{
+	std::ostringstream playerState;
+	const auto & callback = interface.cb;
+	const auto player = callback->getPlayerID();
+	playerState << "\"player_state\":";
+	if(player && player->isValidPlayer())
+	{
+		playerState << "{\"player\":" << player->getNum() << ",\"resources\":[";
+		bool firstResource = true;
+		const auto resources = callback->getResourceAmount();
+		for(const auto & [id, amount] : resources.nonZeroEntries())
+		{
+			if(!firstResource)
+				playerState << ',';
+			firstResource = false;
+			playerState << '[' << id.getNum() << ',' << amount << ']';
+		}
+		playerState << "],\"selected_hero\":";
+		const auto * hero = interface.localState->getCurrentHero();
+		if(hero && hero->getOwner() == *player)
+		{
+			const auto position = hero->visitablePos();
+			playerState << "{\"id\":" << hero->id.getNum() << ",\"tile\":[" << position.x << ',' << position.y << ',' << position.z
+				<< "],\"movement\":" << hero->movementPointsRemaining() << ",\"mana\":" << hero->mana << '}';
+		}
+		else
+			playerState << "null";
+		if(interface.worldNumber)
+		{
+			const auto & status = interface.worldStatus();
+			playerState << ",\"world_id\":" << interface.worldNumber << ",\"day\":" << callback->getCalendar().getCurrentDay()
+				<< ",\"owned_towns\":" << interface.localState->getOwnedTowns().size()
+				<< ",\"online\":" << status["online"].Integer() << ",\"mine_owner\":" << status["owner"].Integer()
+				<< ",\"blocked\":" << status["blocked"].Bool() << ",\"unavailable\":" << status["unavailable"].Bool()
+				<< ",\"reserved_seconds\":" << status["reservedSeconds"].Integer() << ",\"expired\":" << status["expired"].Bool()
+				<< ",\"busy\":" << status["busy"].Bool() << ",\"pending\":" << status["pending"].Integer();
+			if(hero)
+				playerState << ",\"luck\":" << hero->luckVal() << ",\"morale\":" << hero->moraleVal()
+					<< ",\"army_strength\":" << hero->getArmyStrength()
+					<< ",\"mana_limit\":" << hero->manaLimit() << ",\"known_spells\":" << hero->getSpellsInSpellbook().size()
+					<< ",\"hero_level\":" << hero->level << ",\"experience\":" << hero->exp;
+		}
+		playerState << '}';
+	}
+	else
+		playerState << "null";
+	return playerState.str();
+}
+
 // Disabled unless explicitly requested. Appending avoids overwriting an
 // existing file, and the fixed budgets bound work and output per process.
 void observeMapView(const MapViewModel & model, const Rect & viewport, const IMapRendererContext & context)
@@ -77,7 +133,7 @@ void observeMapView(const MapViewModel & model, const Rect & viewport, const IMa
 		}
 	};
 	static Trace trace;
-	if(!trace.file || trace.remaining == 0)
+	if(!trace.file.is_open() || !trace.file || trace.remaining == 0)
 		return;
 	const std::size_t showCount = trace.showCount++;
 	const auto now = std::chrono::steady_clock::now();
@@ -94,36 +150,7 @@ void observeMapView(const MapViewModel & model, const Rect & viewport, const IMa
 		<< ':' << tileSize.x << ':' << tileSize.y << ':' << viewport.x << ':' << viewport.y << ':' << viewport.w << ':' << viewport.h
 		<< ':' << static_cast<int>(std::floor(static_cast<double>(center.x) / tileSize.x))
 		<< ':' << static_cast<int>(std::floor(static_cast<double>(center.y) / tileSize.y));
-	std::ostringstream playerState;
-	const auto player = callback->getPlayerID();
-	playerState << ",\"player_state\":";
-	if(player && player->isValidPlayer())
-	{
-		playerState << "{\"player\":" << player->getNum() << ",\"resources\":[";
-		bool firstResource = true;
-		const auto resources = callback->getResourceAmount();
-		for(const auto & [id, amount] : resources.nonZeroEntries())
-		{
-			if(!firstResource)
-				playerState << ',';
-			firstResource = false;
-			playerState << '[' << id.getNum() << ',' << amount << ']';
-		}
-		playerState << "],\"selected_hero\":";
-		const auto * hero = GAME->interface()->localState->getCurrentHero();
-		if(hero && hero->getOwner() == *player)
-		{
-			const auto position = hero->visitablePos();
-			playerState << "{\"id\":" << hero->id.getNum() << ",\"tile\":[" << position.x << ',' << position.y << ',' << position.z
-				<< "],\"movement\":" << hero->movementPointsRemaining() << ",\"mana\":" << hero->mana << '}';
-		}
-		else
-			playerState << "null";
-		playerState << '}';
-	}
-	else
-		playerState << "null";
-	const auto playerData = playerState.str();
+	const auto playerData = formatPlayerState(*GAME->interface());
 	key << playerData;
 	out << ",\"level\":" << model.getLevel()
 		<< ",\"map_size\":[" << header->width << ',' << header->height << ']'
@@ -201,9 +228,57 @@ void observeMapView(const MapViewModel & model, const Rect & viewport, const IMa
 	const auto guiTimestamp = std::chrono::duration_cast<std::chrono::nanoseconds>(trace.lastGuiScan.time_since_epoch()).count();
 	trace.file << "{\"version\":3,\"session\":" << trace.session << ",\"sequence\":" << trace.sequence++
 		<< ",\"show_count\":" << showCount << ",\"monotonic_ns\":" << timestamp << ",\"gui_observed_ns\":" << guiTimestamp
-		<< out.str() << playerData << trace.guiData << "}\n";
+		<< out.str() << ',' << playerData << trace.guiData << "}\n";
 	trace.file.flush();
 }
+}
+
+void updatePatrolState(const CPlayerInterface & interface)
+{
+#if defined(__unix__) || defined(__APPLE__)
+	static const std::string path = []() -> std::string
+	{
+		const char * configured = std::getenv("VCMI_PATROL_STATE_PATH");
+		if(!configured || !*configured)
+			return {};
+		const std::string file = configured;
+		const auto parent = file.substr(0, file.find_last_of('/'));
+		struct stat st{};
+		if(file.front() != '/' || stat(parent.c_str(), &st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 0077))
+		{
+			logGlobal->warn("VCMI_PATROL_STATE_PATH requires an absolute path in a private client directory");
+			return {};
+		}
+		return file;
+	}();
+	if(path.empty() || !interface.cb)
+		return;
+
+	using Clock = std::chrono::steady_clock;
+	static Clock::time_point nextSample{};
+	static Clock::time_point heartbeat{};
+	static std::string previous;
+	const auto now = Clock::now();
+	if(now < nextSample)
+		return;
+	nextSample = now + std::chrono::milliseconds(250);
+	auto data = formatPlayerState(interface);
+	if(data == previous && now < heartbeat)
+		return;
+
+	const auto temporary = path + ".tmp";
+	std::ofstream output(temporary, std::ios::trunc);
+	output << '{' << data << "}\n";
+	output.close();
+	if(!output || std::rename(temporary.c_str(), path.c_str()) != 0)
+	{
+		logGlobal->warn("Failed to publish patrol state to %s", path);
+		nextSample = now + std::chrono::seconds(4);
+		return;
+	}
+	previous = std::move(data);
+	heartbeat = now + std::chrono::seconds(4);
+#endif
 }
 
 BasicMapView::~BasicMapView()
@@ -251,6 +326,7 @@ void BasicMapView::render(Canvas & target, bool fullUpdate)
 		assert(ENGINE->amIGuiThread());
 
 		renderGpu(fullUpdate);
+		hd2d::drawHeroMarkers(target, pos);
 		return;
 	}
 
@@ -286,7 +362,9 @@ MapGlobeProjection BasicMapView::selectGlobeProjection() const
 
 void BasicMapView::renderGpu(bool fullUpdate)
 {
-	const MapGlobeProjection projection = selectGlobeProjection();
+	const MapGlobeProjection projection = hd2d::enabled() && !controller->getContext()->showImageOverlay() && !controller->getContext()->filterGrayscale()
+		? MapGlobeProjection{}
+		: selectGlobeProjection();
 	if(!(projection == model->getGlobeProjection()))
 	{
 		// the projected view shows more of the map than it covers, so the model renders the larger flat image
@@ -295,6 +373,9 @@ void BasicMapView::renderGpu(bool fullUpdate)
 		globeMesh = projection.isEnabled() ? projection.createMesh() : nullptr;
 		fullUpdate = true;
 	}
+
+	if(hd2d::drawMap(*controller->getContext(), *model, pos))
+		return;
 
 	// tick() normally filled the cache; a scroll, zoom or level change since then invalidates it
 	if(!tilesCache->isUpdatedThisFrame())
@@ -349,7 +430,7 @@ void BasicMapView::tick(uint32_t msPassed)
 
 	// Draw the tiles into the cache now, so the GPU can work while the rest of the frame is
 	// prepared - reading the cache straight after writing it stalls until that drawing is done.
-	if(gpuLayerEligible && ENGINE->screenHandler().isGpuRenderingEnabled())
+	if(gpuLayerEligible && ENGINE->screenHandler().isGpuRenderingEnabled() && !hd2d::enabled())
 	{
 		tilesCache->update(controller->getContext());
 #ifndef VCMI_MOBILE
@@ -387,6 +468,15 @@ void MapView::show(Canvas & to)
 	actions->setContext(controller->getContext());
 	BasicMapView::show(to);
 	observeMapView(*model, pos, *controller->getContext());
+
+	actions->show(to);
+}
+
+void MapView::showAll(Canvas & to)
+{
+	actions->setContext(controller->getContext());
+	BasicMapView::showAll(to);
+	actions->showAll(to);
 }
 
 MapView::MapView(const Point & offset, const Point & dimensions)

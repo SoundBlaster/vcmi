@@ -10,6 +10,7 @@
 #pragma once
 
 #include "../../lib/GameConstants.h"
+#include "../../lib/ScopeGuard.h"
 #include "constants/EntityIdentifiers.h"
 #include "activities/Activity.h"
 
@@ -102,6 +103,27 @@ private:
 	void settleIfOutermost();
 
 public:
+	struct Participant
+	{
+		ActivityStack stack;
+		std::deque<QuestionID> recent;
+	};
+
+	/// The server processes one request at a time. Keep object reservations global
+	/// while a participant's activities run under their shared player color.
+	[[nodiscard]] auto useParticipant(PlayerColor banner, Participant & participant)
+	{
+		auto & stack = activities.at(banner.getNum());
+		auto & recent = recentlyCompleted.at(banner.getNum());
+		assert(stack.empty() && mutationDepth == 0 && !settling);
+		stack.swap(participant.stack);
+		recent.swap(participant.recent);
+		return vstd::makeScopeGuard([&stack, &recent, &participant] {
+			stack.swap(participant.stack);
+			recent.swap(participant.recent);
+		});
+	}
+
 	void addActivity(ActivityPtr activity);
 
 	/// Marks the activity as done; it is removed from each stack once it is on top
@@ -127,6 +149,8 @@ public:
 	/// The visit this object is currently under, or nullptr. Registered by the visit itself
 	/// when it is added, so a caller never has to search the stacks for it.
 	MapObjectVisitActivity * findVisit(ObjectInstanceID object) const;
+	/// Complete an already claimed reward while leaving the personal skill choice pending.
+	void completeVisitDuringLevelUp(PlayerColor player);
 	void registerVisit(MapObjectVisitActivity * visit);
 	void unregisterVisit(MapObjectVisitActivity * visit);
 

@@ -8,6 +8,8 @@
 #include "../../../server/activities/Activity.h"
 #include "../../../server/activities/MapActivities.h"
 #include "../../../server/activities/VisitActivities.h"
+#include "../../../server/activities/TownGateActivity.h"
+#include "../../../server/processors/NewTurnProcessor.h"
 #include "../../../server/activities/ActivityProcessor.h"
 #include "../../../server/TurnTimerHandler.h"
 #include "../../../server/ServerSpellCastEnvironment.h"
@@ -37,6 +39,7 @@
 #include "lib/callback/GameRandomizer.h"
 #include "lib/callback/CCallback.h"
 #include "lib/mapping/CMap.h"
+#include "lib/mapping/TownDiplomacy.h"
 #include "lib/mapping/CMapEvent.h"
 #include "lib/GameLibrary.h"
 #include "lib/CSkillHandler.h"
@@ -1021,6 +1024,382 @@ namespace
 class MapObjectVisitTest : public TinyMapGameTest
 {
 };
+
+class TownGateInteractionTest : public TinyMapGameTest
+{
+protected:
+	const PlayerColor host{0};
+	const PlayerColor visitor{1};
+
+	void createWorld(bool guarded = false, bool diplomatic = true)
+	{
+		TinyH3M::TinyH3MBuilder builder(EMapFormat::SOD);
+		builder.size(36, false)
+			.playerActive(host)
+			.playerActive(visitor)
+			.hero(int3(8, 14, 0), HeroTypeID(0), visitor)
+			.heroGarrison({{CreatureID(0), 20}})
+			.hero(int3(20, 20, 0), HeroTypeID(1), host)
+			.heroGarrison({{CreatureID(0), 10}})
+			.town(int3(10, 13, 0), FactionID(0), host);
+		startWithMap(std::move(builder));
+		auto * town = findFirst<CGTownInstance>();
+		ASSERT_NE(town, nullptr);
+		auto * hero = findHeroByOwner(visitor);
+		ASSERT_NE(hero, nullptr);
+		const int3 approach = town->visitablePos() + int3(0, 1, 0);
+		if(hero->visitablePos() != approach)
+		{
+			ChangeObjPos reposition;
+			reposition.objid = hero->id;
+			reposition.nPos = approach;
+			gameState()->apply(reposition);
+		}
+		ASSERT_EQ(hero->visitablePos(), approach);
+		hero->setMovementPoints(3000);
+		town->addBuilding(BuildingID::MARKETPLACE);
+		town->recreateBuildingsBonuses();
+		if(guarded)
+			ASSERT_TRUE(town->setCreature(SlotID(0), CreatureID(0), 3));
+		if(diplomatic)
+		{
+			JsonNode options;
+			options["independentPlayers"].Vector().emplace_back(visitor.toString());
+			TownDiplomacy::configure(*map(), options);
+		}
+		gameState()->actingPlayers = {visitor};
+	}
+};
+}
+
+TEST_F(TownGateInteractionTest, guestMarketRequiresTheOwnersConsentAndDoesNotCapture)
+{
+	createWorld();
+	auto * town = findFirst<CGTownInstance>();
+	auto * hero = findHeroByOwner(visitor);
+	ASSERT_NE(town, nullptr);
+	ASSERT_NE(hero, nullptr);
+	ASSERT_EQ(gameState()->getPlayerRelations(host, visitor), PlayerRelations::ENEMIES);
+	const auto approach = hero->visitablePos();
+	const auto destination = hero->convertFromVisitablePos(town->visitablePos());
+	const auto movement = hero->movementPointsRemaining();
+	GameHandlerTestServer server(gameState(), visitor);
+	CGameHandler handler(server, gameState());
+
+	auto approachTown = [&]()
+	{
+		return handler.moveHero(hero->id, destination, EMovementMode::STANDARD, false, visitor, EPathfindingLayer::LAND);
+	};
+	TradeOnMarketplace trade;
+	trade.player = visitor;
+	trade.marketId = town->id;
+	trade.heroId = hero->id;
+	trade.mode = EMarketMode::RESOURCE_RESOURCE;
+	trade.r1 = {GameResID(GameResID::GOLD)};
+	trade.r2 = {GameResID(GameResID::WOOD)};
+	int sold = 0, bought = 0;
+	ASSERT_TRUE(town->getOffer(GameResID::GOLD, GameResID::WOOD, sold, bought, EMarketMode::RESOURCE_RESOURCE));
+	ASSERT_GT(sold, 0);
+	ASSERT_GT(bought, 0);
+	trade.val = {static_cast<uint32_t>(sold)};
+	const auto before = gameState()->players.at(visitor).resources;
+	const auto hostBefore = gameState()->players.at(host).resources;
+	handler.handleReceivedPack(GameConnectionID::FIRST_CONNECTION, trade);
+	EXPECT_EQ(gameState()->players.at(visitor).resources, before);
+
+	ASSERT_TRUE(approachTown());
+	auto choice = handler.activities->topActivity(visitor);
+	ASSERT_NE(choice, nullptr);
+	EXPECT_EQ(choice->getType(), ActivityType::TownGate);
+	EXPECT_EQ(hero->visitablePos(), approach);
+	EXPECT_EQ(hero->movementPointsRemaining(), movement);
+	EXPECT_EQ(town->getOwner(), host);
+	ASSERT_EQ(handler.activities->submitReply(choice->getActiveQuestionID(), visitor, 1), ReplyOutcome::Accepted);
+	EXPECT_EQ(handler.activities->topActivity(host), nullptr);
+	EXPECT_EQ(handler.activities->topActivity(visitor), nullptr);
+	TownDiplomacy::GateState pending(*map());
+	ASSERT_EQ(pending.invitations.size(), 1);
+	EXPECT_FALSE(pending.invitations.front().approved);
+	TownGateAction action;
+	action.player = visitor;
+	action.town = town->id;
+	action.invitationID = pending.invitations.front().id;
+	action.command = TownDiplomacy::GateCommand::Accept;
+	EXPECT_FALSE(TownGateActivity::handleAction(handler, action));
+	action.player = host;
+	action.command = TownDiplomacy::GateCommand::Decline;
+	ASSERT_TRUE(TownGateActivity::handleAction(handler, action));
+	EXPECT_TRUE(TownDiplomacy::GateState(*map()).invitations.empty());
+	EXPECT_EQ(hero->visitablePos(), approach);
+	EXPECT_EQ(town->getOwner(), host);
+	EXPECT_EQ(gameState()->getBattle(visitor), nullptr);
+
+	ASSERT_TRUE(approachTown());
+	choice = handler.activities->topActivity(visitor);
+	ASSERT_NE(choice, nullptr);
+	ASSERT_EQ(handler.activities->submitReply(choice->getActiveQuestionID(), visitor, 1), ReplyOutcome::Accepted);
+	EXPECT_EQ(handler.activities->topActivity(host), nullptr);
+	EXPECT_EQ(handler.activities->topActivity(visitor), nullptr);
+	const TownDiplomacy::GateState pendingAgain(*map());
+	ASSERT_EQ(pendingAgain.invitations.size(), 1);
+	EXPECT_NE(pendingAgain.invitations.front().id, action.invitationID);
+
+	// The visitor can leave the gates while the owner decides.
+	ASSERT_TRUE(handler.moveHero(hero->id, hero->convertFromVisitablePos(approach + int3(0, 1, 0)), EMovementMode::STANDARD, false, visitor, EPathfindingLayer::LAND));
+	EXPECT_NE(hero->visitablePos(), approach);
+	EndTurn endTurn;
+	EXPECT_FALSE(handler.isBlockedByActivities(&endTurn, visitor));
+	EXPECT_FALSE(handler.isBlockedByActivities(&endTurn, host));
+	gameState()->actingPlayers = {host};
+	action.command = TownDiplomacy::GateCommand::Accept;
+	EXPECT_FALSE(TownGateActivity::handleAction(handler, action));
+	action.invitationID = pendingAgain.invitations.front().id;
+	ASSERT_TRUE(TownGateActivity::handleAction(handler, action));
+	EXPECT_EQ(handler.activities->topActivity(visitor), nullptr);
+	EXPECT_EQ(handler.activities->topActivity(host), nullptr);
+	gameState()->actingPlayers = {visitor};
+	EXPECT_TRUE(TownDiplomacy::GateState(*map()).invitations.front().approved);
+	ASSERT_TRUE(handler.moveHero(hero->id, hero->convertFromVisitablePos(approach), EMovementMode::STANDARD, false, visitor, EPathfindingLayer::LAND));
+	ASSERT_TRUE(approachTown());
+	choice = handler.activities->topActivity(visitor);
+	ASSERT_NE(choice, nullptr);
+	ASSERT_EQ(handler.activities->submitReply(choice->getActiveQuestionID(), visitor, 1), ReplyOutcome::Accepted);
+	EXPECT_TRUE(TownDiplomacy::GateState(*map()).invitations.empty());
+	auto market = handler.activities->topActivity(visitor);
+	ASSERT_NE(market, nullptr);
+	auto * gate = handler.activities->activityAs<TownGateActivity>(market);
+	ASSERT_NE(gate, nullptr);
+	EXPECT_EQ(handler.activities->topActivity(host), nullptr);
+	EXPECT_TRUE(TownGateActivity::isProtected(handler, hero->id));
+	EXPECT_TRUE(TownGateActivity::isProtected(handler, town->id));
+	EXPECT_TRUE(gate->permitsTrade(trade));
+	auto forged = trade;
+	forged.mode = EMarketMode::RESOURCE_PLAYER;
+	EXPECT_FALSE(gate->permitsTrade(forged));
+	handler.handleReceivedPack(GameConnectionID::FIRST_CONNECTION, trade);
+	EXPECT_EQ(gameState()->players.at(visitor).resources[GameResID::GOLD], before[GameResID::GOLD] - sold);
+	EXPECT_EQ(gameState()->players.at(visitor).resources[GameResID::WOOD], before[GameResID::WOOD] + bought);
+	EXPECT_EQ(gameState()->players.at(host).resources, hostBefore);
+	EXPECT_EQ(town->getVisitingHero(), nullptr);
+	EXPECT_EQ(hero->visitablePos(), approach);
+	ASSERT_EQ(handler.activities->submitReply(market->getActiveQuestionID(), visitor, 0), ReplyOutcome::Accepted);
+	EXPECT_EQ(handler.activities->topActivity(host), nullptr);
+	EXPECT_EQ(handler.activities->topActivity(visitor), nullptr);
+	EXPECT_EQ(town->getOwner(), host);
+	EXPECT_FALSE(TownGateActivity::isProtected(handler, town->id));
+	const auto after = gameState()->players.at(visitor).resources;
+	handler.handleReceivedPack(GameConnectionID::FIRST_CONNECTION, trade);
+	EXPECT_EQ(gameState()->players.at(visitor).resources, after);
+
+	ASSERT_TRUE(approachTown());
+	choice = handler.activities->topActivity(visitor);
+	ASSERT_NE(choice, nullptr);
+	ASSERT_EQ(handler.activities->submitReply(choice->getActiveQuestionID(), visitor, 2), ReplyOutcome::Accepted);
+	auto confirmation = handler.activities->topActivity(visitor);
+	ASSERT_NE(confirmation, nullptr);
+	ASSERT_EQ(handler.activities->submitReply(confirmation->getActiveQuestionID(), visitor, 0), ReplyOutcome::Accepted);
+	EXPECT_EQ(town->getOwner(), host);
+	EXPECT_EQ(hero->visitablePos(), approach);
+
+	ASSERT_TRUE(approachTown());
+	choice = handler.activities->topActivity(visitor);
+	ASSERT_NE(choice, nullptr);
+	ASSERT_EQ(handler.activities->submitReply(choice->getActiveQuestionID(), visitor, 2), ReplyOutcome::Accepted);
+	confirmation = handler.activities->topActivity(visitor);
+	ASSERT_NE(confirmation, nullptr);
+	ASSERT_EQ(handler.activities->submitReply(confirmation->getActiveQuestionID(), visitor, 1), ReplyOutcome::Accepted);
+	EXPECT_EQ(town->getOwner(), visitor);
+	EXPECT_EQ(hero->visitablePos(), town->visitablePos());
+}
+
+TEST_F(TownGateInteractionTest, gatePoliciesApplyToEnemiesAndAllies)
+{
+	using namespace TownDiplomacy;
+	createWorld();
+	auto * town = findFirst<CGTownInstance>();
+	auto * hero = findHeroByOwner(visitor);
+	ASSERT_NE(town, nullptr);
+	ASSERT_NE(hero, nullptr);
+	GameHandlerTestServer server(gameState(), visitor);
+	CGameHandler handler(server, gameState());
+	TownGateAction policy;
+	policy.command = GateCommand::SetPolicy;
+	policy.town = town->id;
+	policy.player = visitor;
+	policy.policy = GatePolicy::Open;
+	EXPECT_FALSE(TownGateActivity::handleAction(handler, policy));
+	policy.player = host;
+	auto changePolicy = [&](GatePolicy value)
+	{
+		policy.policy = value;
+		EXPECT_TRUE(TownGateActivity::handleAction(handler, policy));
+		EXPECT_EQ(GateState(*map()).policy(*town), value);
+	};
+	auto visit = [&]()
+	{
+		EXPECT_TRUE(handler.moveHero(hero->id, hero->convertFromVisitablePos(town->visitablePos()), EMovementMode::STANDARD, false, visitor, EPathfindingLayer::LAND));
+		auto choice = handler.activities->topActivity(visitor);
+		EXPECT_NE(choice, nullptr);
+		if(choice)
+			EXPECT_EQ(handler.activities->submitReply(choice->getActiveQuestionID(), visitor, 1), ReplyOutcome::Accepted);
+	};
+
+	changePolicy(GatePolicy::Closed);
+	visit();
+	EXPECT_EQ(handler.activities->topActivity(visitor), nullptr);
+	EXPECT_TRUE(GateState(*map()).invitations.empty());
+
+	changePolicy(GatePolicy::Open);
+	visit();
+	ASSERT_NE(handler.activities->topActivity(visitor), nullptr);
+	EXPECT_TRUE(TownGateActivity::isProtected(handler, town->id));
+	EXPECT_EQ(handler.activities->topActivity(host), nullptr);
+	changePolicy(GatePolicy::AlliesOnly);
+	EXPECT_EQ(handler.activities->topActivity(visitor), nullptr);
+	visit();
+	EXPECT_EQ(handler.activities->topActivity(visitor), nullptr);
+
+	const auto team = gameState()->players.at(host).team;
+	gameState()->players.at(visitor).team = team;
+	gameState()->teams.at(team).players.insert(visitor);
+	ASSERT_EQ(gameState()->getPlayerRelations(host, visitor), PlayerRelations::ALLIES);
+	ASSERT_TRUE(handler.moveHero(hero->id, hero->convertFromVisitablePos(town->visitablePos()), EMovementMode::STANDARD, false, visitor, EPathfindingLayer::LAND));
+	auto choice = handler.activities->topActivity(visitor);
+	ASSERT_NE(choice, nullptr);
+	EXPECT_EQ(handler.activities->submitReply(choice->getActiveQuestionID(), visitor, 2), ReplyOutcome::RejectedInvalidAnswer);
+	ASSERT_EQ(handler.activities->submitReply(choice->getActiveQuestionID(), visitor, 1), ReplyOutcome::Accepted);
+	EXPECT_TRUE(TownGateActivity::isProtected(handler, town->id));
+	changePolicy(GatePolicy::Closed);
+	visit();
+	EXPECT_EQ(handler.activities->topActivity(visitor), nullptr);
+	EXPECT_EQ(town->getOwner(), host);
+}
+
+TEST_F(TownGateInteractionTest, invitationsSurviveSaveAndCanExpireOrBeRevoked)
+{
+	using namespace TownDiplomacy;
+	createWorld();
+	auto * town = findFirst<CGTownInstance>();
+	auto * hero = findHeroByOwner(visitor);
+	ASSERT_NE(town, nullptr);
+	ASSERT_NE(hero, nullptr);
+	const auto townID = town->id;
+	const auto heroID = hero->id;
+	int32_t firstID = 0;
+	{
+		GameHandlerTestServer server(gameState(), visitor);
+		CGameHandler handler(server, gameState());
+		ASSERT_TRUE(handler.moveHero(heroID, hero->convertFromVisitablePos(town->visitablePos()), EMovementMode::STANDARD, false, visitor, EPathfindingLayer::LAND));
+		const auto choice = handler.activities->topActivity(visitor);
+		ASSERT_NE(choice, nullptr);
+		ASSERT_EQ(handler.activities->submitReply(choice->getActiveQuestionID(), visitor, 1), ReplyOutcome::Accepted);
+		const GateState pending(*map());
+		ASSERT_EQ(pending.invitations.size(), 1);
+		firstID = pending.invitations.front().id;
+	}
+	const auto snapshot = gameState()->saveToMemory();
+	auto restored = std::make_shared<CGameState>();
+	restored->preInit(gameServices());
+	restored->loadFromMemory(snapshot, nullptr);
+	GameHandlerTestServer server(restored, host);
+	CGameHandler handler(server, restored);
+	const auto & restoredMap = restored->getMap();
+	const GateState pending(restoredMap);
+	ASSERT_EQ(pending.invitations.size(), 1);
+	EXPECT_EQ(pending.invitations.front().id, firstID);
+	EXPECT_TRUE(pending.invitations.front().isCurrent(restoredMap, restored->day));
+	TownGateAction response;
+	response.player = host;
+	response.command = GateCommand::Accept;
+	response.town = townID;
+	response.invitationID = firstID;
+	handler.handleReceivedPack(GameConnectionID::FIRST_CONNECTION, response);
+	ASSERT_TRUE(GateState(restoredMap).invitations.front().approved);
+	response.command = GateCommand::Decline;
+	handler.handleReceivedPack(GameConnectionID::FIRST_CONNECTION, response);
+	EXPECT_TRUE(GateState(restoredMap).invitations.empty());
+
+	auto createRequest = [&]()
+	{
+		const auto * restoredHero = restored->getHero(heroID);
+		const auto * restoredTown = restored->getTown(townID);
+		EXPECT_TRUE(handler.moveHero(heroID, restoredHero->convertFromVisitablePos(restoredTown->visitablePos()), EMovementMode::STANDARD, false, visitor, EPathfindingLayer::LAND));
+		auto choice = handler.activities->topActivity(visitor);
+		ASSERT_NE(choice, nullptr);
+		EXPECT_EQ(handler.activities->submitReply(choice->getActiveQuestionID(), visitor, 1), ReplyOutcome::Accepted);
+	};
+	createRequest();
+	const GateState next(restoredMap);
+	ASSERT_EQ(next.invitations.size(), 1);
+	EXPECT_GT(next.invitations.front().id, firstID);
+	response.command = GateCommand::Accept;
+	response.invitationID = next.invitations.front().id;
+	restored->day = next.invitations.front().expiresOnDay;
+	EXPECT_FALSE(TownGateActivity::handleAction(handler, response));
+	TownGateActivity::expireInvitations(handler);
+	EXPECT_TRUE(GateState(restoredMap).invitations.empty());
+
+	createRequest();
+	const GateState last(restoredMap);
+	ASSERT_EQ(last.invitations.size(), 1);
+	response.command = GateCommand::SetPolicy;
+	response.policy = GatePolicy::Closed;
+	handler.handleReceivedPack(GameConnectionID::FIRST_CONNECTION, response);
+	EXPECT_TRUE(GateState(restoredMap).invitations.empty());
+	EXPECT_EQ(GateState(restoredMap).policy(*restored->getTown(townID)), GatePolicy::Closed);
+}
+
+TEST_F(TownGateInteractionTest, confirmedAttackStartsASiegeWhenTheTownHasAGarrison)
+{
+	createWorld(true);
+	auto * town = findFirst<CGTownInstance>();
+	auto * hero = findHeroByOwner(visitor);
+	ASSERT_NE(town, nullptr);
+	ASSERT_NE(hero, nullptr);
+	GameHandlerTestServer server(gameState(), visitor);
+	CGameHandler handler(server, gameState());
+	ASSERT_TRUE(handler.moveHero(hero->id, hero->convertFromVisitablePos(town->visitablePos()), EMovementMode::STANDARD, false, visitor, EPathfindingLayer::LAND));
+	auto choice = handler.activities->topActivity(visitor);
+	ASSERT_NE(choice, nullptr);
+	ASSERT_EQ(handler.activities->submitReply(choice->getActiveQuestionID(), visitor, 2), ReplyOutcome::Accepted);
+	EXPECT_EQ(gameState()->getBattle(visitor), nullptr);
+	auto confirmation = handler.activities->topActivity(visitor);
+	ASSERT_NE(confirmation, nullptr);
+	ASSERT_EQ(handler.activities->submitReply(confirmation->getActiveQuestionID(), visitor, 1), ReplyOutcome::Accepted);
+	EXPECT_NE(gameState()->getBattle(visitor), nullptr);
+	EXPECT_EQ(town->getOwner(), host);
+}
+
+TEST_F(TownGateInteractionTest, ordinaryMapStillCapturesAnUndefendedTownOnEntry)
+{
+	createWorld(false, false);
+	auto * town = findFirst<CGTownInstance>();
+	auto * hero = findHeroByOwner(visitor);
+	ASSERT_NE(town, nullptr);
+	ASSERT_NE(hero, nullptr);
+	GameHandlerTestServer server(gameState(), visitor);
+	CGameHandler handler(server, gameState());
+	ASSERT_TRUE(handler.moveHero(hero->id, hero->convertFromVisitablePos(town->visitablePos()), EMovementMode::STANDARD, false, visitor, EPathfindingLayer::LAND));
+	EXPECT_EQ(town->getOwner(), visitor);
+	EXPECT_EQ(handler.activities->topActivity(visitor), nullptr);
+}
+
+TEST_F(TownGateInteractionTest, independentHeroCanKeepPlayingWithoutATown)
+{
+	createWorld();
+	GameHandlerTestServer server(gameState(), visitor);
+	CGameHandler handler(server, gameState());
+	auto & player = gameState()->players.at(visitor);
+	ASSERT_TRUE(player.getTowns().empty());
+	ASSERT_FALSE(player.getHeroes().empty());
+	player.daysWithoutCastle = 6;
+	handler.newTurnProcessor->onPlayerTurnEnded(visitor);
+	EXPECT_FALSE(player.daysWithoutCastle.has_value());
+	EXPECT_EQ(player.status, EPlayerStatus::INGAME);
+	for(int day = 0; day < 8; ++day)
+		handler.newTurnProcessor->onPlayerTurnEnded(visitor);
+	EXPECT_FALSE(player.daysWithoutCastle.has_value());
+	EXPECT_EQ(player.status, EPlayerStatus::INGAME);
 }
 
 TEST_F(MapObjectVisitTest, unguardedVisitFinishesAndLeavesNothingOnTheStack)

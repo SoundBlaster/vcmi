@@ -18,6 +18,8 @@
 #include "../mapObjects/CGTownInstance.h"
 #include "../mapObjects/CGHeroInstance.h"
 #include "CMap.h"
+#include "GeneratedMapState.h"
+#include "../CRandomGenerator.h"
 #include "MapTopology.h"
 #include "MapEditUtils.h"
 
@@ -293,67 +295,124 @@ void CDrawTerrainOperation::expandSelection(CTerrainSelection selection)
 void CDrawTerrainOperation::updateTerrainViews()
 {
 	for(const auto & pos : invalidatedTerViews)
-	{
-		const auto & patterns = LIBRARY->terviewh->getTerrainViewPatterns(map->getTile(pos).getTerrainID());
+		updateTerrainView(pos);
+}
 
-		// Detect a pattern which fits best
-		int bestPattern = -1;
-		ValidationResult valRslt(false);
-		for(int k = 0; k < patterns.size(); ++k)
+void CDrawTerrainOperation::refreshGeneratedViews(CMap & map, const std::set<int3> & positions)
+{
+	const uint32_t seed = GeneratedMapState::seed(map);
+	CRandomGenerator local(0);
+	CDrawTerrainOperation painter(&map, CTerrainSelection(&map), TerrainId::NONE, 0, &local);
+	painter.generatingViews = true;
+	int composite = 0, simplified = 0;
+	for(const auto & pos : positions)
+	{
+		// Stable variant when a neighbour arrives and the matching pattern stays the same.
+		const uint32_t hash = seed ^ (uint32_t(pos.x) * 0x9e3779b9u) ^ (uint32_t(pos.y) * 0x85ebca6bu);
+		local.setSeed(static_cast<int>(hash & 0x7fffffffu));
+		uint64_t quarters = 0;
+		if(!painter.updateTerrainView(pos))
 		{
-			const auto & pattern = patterns[k];
-			//(ETerrainGroup::ETerrainGroup terGroup, const std::string & id)
-			valRslt = validateTerrainView(pos, &pattern);
-			if (valRslt.result)
+			quarters = painter.paintQuarters(pos,simplified);
+			++composite;
+		}
+		GeneratedMapState::setViewQuarters(map,pos,quarters);
+	}
+	logGlobal->debug("GENERATE terrain views %d composite %d simplified corners %d", positions.size(), composite, simplified);
+}
+
+uint64_t CDrawTerrainOperation::paintQuarters(const int3 & pos, int & simplified)
+{
+	// Stock tiles do not cover every one-cell island or narrow neck. Select each
+	// corner from the same stock patterns by extending its own neighbourhood.
+	auto & tile = map->getTile(pos);
+	uint64_t result = 0;
+	quadrantOrigin = pos;
+	for(int q = 0; q < 4; ++q)
+	{
+		quadrant = q;
+		if(!updateTerrainView(pos))
+		{
+			++simplified;
+			// Prefer the axial seam when three incompatible borders meet.
+			quadrant = q + 4;
+			if(!updateTerrainView(pos))
 			{
-				bestPattern = k;
-				break;
+				quadrant = q + 8;
+				updateTerrainView(pos);
 			}
 		}
-		//assert(bestPattern != -1);
-		if(bestPattern == -1)
+		const uint64_t frame = tile.terView | ((tile.extTileFlags & 3) << 8);
+		result |= frame << (10*q);
+	}
+	quadrant = -1;
+	return result + 1;
+}
+
+bool CDrawTerrainOperation::updateTerrainView(const int3 & pos)
+{
+	const auto & patterns = LIBRARY->terviewh->getTerrainViewPatterns(map->getTile(pos).getTerrainID());
+
+	// Detect a pattern which fits best
+	int bestPattern = -1;
+	ValidationResult valRslt(false);
+	for(int k = 0; k < patterns.size(); ++k)
+	{
+		const auto & pattern = patterns[k];
+		//(ETerrainGroup::ETerrainGroup terGroup, const std::string & id)
+		valRslt = validateTerrainView(pos, &pattern);
+		if (valRslt.result)
 		{
-			// This shouldn't be the case
-			logGlobal->warn("No pattern detected at pos '%s'.", pos.toString());
-			CTerrainViewPatternUtils::printDebuggingInfoAboutTile(map, pos);
-			continue;
-		}
-
-		// Get mapping
-		const TerrainViewPattern& pattern = patterns[bestPattern][valRslt.flip];
-		std::pair<int, int> mapping;
-
-		mapping = pattern.mapping[0];
-
-		if(pattern.decoration)
-		{
-			if (pattern.mapping.size() < 2 || gen->nextInt(100) > decorationsPercentage)
-				mapping = pattern.mapping[0];
-			else
-				mapping = pattern.mapping[1];
-		}
-
-		if (!valRslt.transitionReplacement.empty())
-			mapping = valRslt.transitionReplacement == TerrainViewPattern::RULE_DIRT ? pattern.mapping[0] : pattern.mapping[1];
-
-		// Set terrain view
-		auto & tile = map->getTile(pos);
-		if(!pattern.diffImages)
-		{
-			tile.terView = gen->nextInt(mapping.first, mapping.second);
-			tile.extTileFlags = (tile.extTileFlags & 0b11111100) | valRslt.flip;
-		}
-		else
-		{
-			const int framesPerRot = (mapping.second - mapping.first + 1) / pattern.rotationTypesCount;
-			int flip = (pattern.rotationTypesCount == 2 && valRslt.flip == 2) ? 1 : valRslt.flip;
-			int firstFrame = mapping.first + flip * framesPerRot;
-			tile.terView = gen->nextInt(firstFrame, firstFrame + framesPerRot - 1);
-			// The terrain rotation is encoded in the selected image frame.
-			// Preserve the independent river, road and tile-state flags.
-			tile.extTileFlags &= 0b11111100;
+			bestPattern = k;
+			break;
 		}
 	}
+	//assert(bestPattern != -1);
+	if(bestPattern == -1)
+	{
+		// This shouldn't be the case
+		if(generatingViews)
+			return false;
+		logGlobal->warn("No pattern detected at pos '%s'.", pos.toString());
+		CTerrainViewPatternUtils::printDebuggingInfoAboutTile(map, pos);
+		return false;
+	}
+
+	// Get mapping
+	const TerrainViewPattern& pattern = patterns[bestPattern][valRslt.flip];
+	std::pair<int, int> mapping;
+
+	mapping = pattern.mapping[0];
+
+	if(pattern.decoration)
+	{
+		if (pattern.mapping.size() < 2 || gen->nextInt(100) > decorationsPercentage)
+			mapping = pattern.mapping[0];
+		else
+			mapping = pattern.mapping[1];
+	}
+
+	if (!valRslt.transitionReplacement.empty())
+		mapping = valRslt.transitionReplacement == TerrainViewPattern::RULE_DIRT ? pattern.mapping[0] : pattern.mapping[1];
+
+	// Set terrain view
+	auto & tile = map->getTile(pos);
+	if(!pattern.diffImages)
+	{
+		tile.terView = gen->nextInt(mapping.first, mapping.second);
+		tile.extTileFlags = (tile.extTileFlags & 0b11111100) | valRslt.flip;
+	}
+	else
+	{
+		const int framesPerRot = (mapping.second - mapping.first + 1) / pattern.rotationTypesCount;
+		int flip = (pattern.rotationTypesCount == 2 && valRslt.flip == 2) ? 1 : valRslt.flip;
+		int firstFrame = mapping.first + flip * framesPerRot;
+		tile.terView = gen->nextInt(firstFrame, firstFrame + framesPerRot - 1);
+		// The terrain rotation is encoded in the selected image frame.
+		// Preserve the independent river, road and tile-state flags.
+		tile.extTileFlags &= 0b11111100;
+	}
+	return true;
 }
 
 CDrawTerrainOperation::ValidationResult CDrawTerrainOperation::validateTerrainView(const int3& pos, const std::vector<TerrainViewPattern>* pattern, int recDepth) const
@@ -388,11 +447,22 @@ CDrawTerrainOperation::ValidationResult CDrawTerrainOperation::validateTerrainVi
 		int cx = pos.x + (i % 3) - 1;
 		int cy = pos.y + (i / 3) - 1;
 		int3 currentPos(cx, cy, pos.z);
+		if(quadrant >= 0)
+		{
+			const auto & o = quadrantOrigin;
+			currentPos.x = quadrant & 1 ? std::max(cx,o.x) : std::min(cx,o.x);
+			currentPos.y = quadrant & 2 ? std::max(cy,o.y) : std::min(cy,o.y);
+			if(quadrant >= 4) currentPos.y = o.y;
+			if(quadrant >= 8) currentPos.x = o.x;
+		}
 		if(map->toroidal)
 			currentPos = *map->getTopology().canonicalize(currentPos);
 		bool isAlien = false;
 		const TerrainType * terType = nullptr;
-		if(!map->isInTheMap(currentPos))
+		const bool unexplored = generatingViews && GeneratedMapState::enabled(*map) && GeneratedMapState::token(*map,currentPos) < 0;
+		if(unexplored)
+			terType = centerTerType;
+		else if(!map->isInTheMap(currentPos))
 		{
 			// position is not in the map, so take the ter type from the neighbor tile
 			bool widthTooHigh = currentPos.x >= map->width;
@@ -437,7 +507,7 @@ CDrawTerrainOperation::ValidationResult CDrawTerrainOperation::validateTerrainVi
 			TerrainViewPattern::WeightedRule rule = elem;
 			if(!rule.isStandardRule())
 			{
-				if(recDepth == 0 && map->isInTheMap(currentPos))
+				if(recDepth == 0 && !unexplored && map->isInTheMap(currentPos))
 				{
 					if(centerTerType->getId() == terType->getId() || (centerTerType->getId() == ETerrainId::DIRT && !terType->isTransitionRequired()))
 					{
@@ -519,6 +589,13 @@ CDrawTerrainOperation::ValidationResult CDrawTerrainOperation::validateTerrainVi
 			totalPoints += topPoints;
 		}
 	}
+
+	// The stock s1 water sprite paints beach on two sides. The editor
+	// accepts a single sand neighbour because it can reshape the terrain.
+	// On published water, that would paint across a connected inlet.
+	// Require both scored sides before using this corner in a streamed view.
+	if(generatingViews && centerTerType->getId() == ETerrainId::WATER && pattern.id == "s1" && totalPoints < 2)
+		return ValidationResult(false);
 
 	if(totalPoints >= pattern.minPoints && totalPoints <= pattern.maxPoints)
 	{

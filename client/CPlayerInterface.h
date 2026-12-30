@@ -19,6 +19,7 @@
 
 class Artifact;
 struct TryMoveHero;
+struct BlockingDialog;
 class CStack;
 class CCreature;
 struct CGPath;
@@ -63,7 +64,7 @@ class CPlayerInterface : public CGameInterface
 	{
 		/// A level-up dialog is also blocking, but the server owns when it closes: it stays
 		/// open until the question behind it is resolved, and it survives turn end.
-		enum class Type : std::uint8_t { NonBlocking, Blocking, LevelUp };
+		enum class Type : std::uint8_t { NonBlocking, Blocking, LevelUp, TownGate };
 
 		enum class State : std::uint8_t { Queued, AwaitingQuestionResolution };
 
@@ -77,11 +78,15 @@ class CPlayerInterface : public CGameInterface
 		{
 			return blockingPolicy == Type::LevelUp;
 		}
+
+		bool isTownGateDialog() const { return blockingPolicy == Type::TownGate; }
+		bool waitsForResolution() const { return isLevelUpDialog() || isTownGateDialog(); }
 	};
 
 	std::list<PendingDialog> dialogs; //queue of dialogs awaiting to be shown (not currently shown!)
 	bool delayQueuedDialogsUntilInputSettles = false;
 	bool levelUpChainPendingContinuation = false;
+	std::weak_ptr<WindowBase> townGateWindow;
 
 	std::unique_ptr<HeroMovementController> movementController;
 	std::unique_ptr<PathfinderCache> pathfinderCache;
@@ -95,6 +100,11 @@ public: // TODO: make private
 	ConditionalWait * showingDialog; //indicates if dialog box is displayed
 
 	bool makingTurn; //if player is already making his turn
+	int worldNumber = 0;
+	ObjectInstanceID worldHero;
+	const JsonNode & worldStatus() const;
+	void sendWorldOrder(std::optional<int3> destination);
+	void worldDawn();
 
 	CCastleInterface * castleInt; //nullptr if castle window isn't opened
 	static std::shared_ptr<BattleInterface> battleInt; //nullptr if no battle
@@ -222,6 +232,8 @@ public: // public interface for use by client via GAME->interface() access
 	void showInfoDialog(const std::string &text, const std::vector<std::shared_ptr<CComponent>> & components = std::vector<std::shared_ptr<CComponent>>(), int soundID = 0);
 	void showInfoDialogAndWait(std::vector<Component> & components, const MetaString & text);
 	void showYesNoDialog(const std::string &text, CFunctionList<void()> onYes, CFunctionList<void()> onNo, const std::vector<std::shared_ptr<CComponent>> & components = std::vector<std::shared_ptr<CComponent>>(), uint32_t timeoutMs = 0, QuestionID questionID = QuestionID::NONE);
+	void showTownGateDialog(const BlockingDialog & dialog);
+	void showGuestMarketWindow(ObjectInstanceID town, ObjectInstanceID hero, QuestionID questionID);
 
 	void moveHero(const CGHeroInstance *h, const CGPath& path);
 
@@ -268,6 +280,7 @@ private:
 	void heroKilled(const CGHeroInstance* hero);
 	void closeActiveLevelUpDialog();
 	void queueLevelUpDialog(QuestionID questionID, bool moreLevelsFollow, std::function<void()> showCallback);
+	void queueTownGateDialog(QuestionID questionID, std::function<void()> showCallback);
 	void queueDialog(PendingDialog::Type blocking, std::function<void()> showCallback);
 	std::list<PendingDialog>::iterator firstNonLevelUpDialog();
 	void tryShowNextPendingDialog();

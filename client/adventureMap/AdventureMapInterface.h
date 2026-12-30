@@ -181,6 +181,7 @@ public:
 
 	/// Called by PlayerInterface when town state changed and town list must be updated
 	void onTownChanged(const CGTownInstance * town);
+	void onTownDiplomacyChanged();
 
 	/// Called when currently selected object changes
 	void onSelectionChanged(const CArmedInstance *sel);
@@ -199,6 +200,7 @@ public:
 
 	/// Requests to display provided information inside infobox
 	void showInfoBoxMessage(const std::vector<Component> & components, std::string message, int timer);
+	void replaceInfoBoxMessage(std::string message, int timer);
 
 	/// Changes position on map to center selected location
 	void centerOnTile(int3 on);

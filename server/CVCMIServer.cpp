@@ -11,11 +11,14 @@
 #include "CVCMIServer.h"
 
 #include "CGameHandler.h"
+#include "processors/SharedWorldPilot.h"
+#include "processors/WorldSessions.h"
 #include "GlobalLobbyProcessor.h"
 #include "LobbyNetPackVisitors.h"
 #include "lobby/LastScenarios.h"
 #include "processors/PlayerMessageProcessor.h"
 
+#include "../lib/CConfigHandler.h"
 #include "../lib/CThreadHelper.h"
 #include "../lib/GameLibrary.h"
 #include "../lib/CPlayerState.h"
@@ -33,6 +36,7 @@
 #include "../lib/modding/ModDescription.h"
 #include "../lib/modding/ModIncompatibility.h"
 #include "../lib/rmg/CMapGenOptions.h"
+#include "../lib/networkPacks/PacksForServer.h"
 #include "../lib/serializer/CMemorySerializer.h"
 #include "../lib/serializer/GameConnection.h"
 #include "../lib/texts/CGeneralTextHandler.h"
@@ -89,7 +93,7 @@ CVCMIServer::CVCMIServer(uint16_t port, bool runByClient)
 
 	networkHandler = INetworkHandler::createHandler();
 
-	if(state == EServerState::LOBBY)
+	if(state == EServerState::LOBBY && !settings["session"]["previewPeer"].Bool())
 		startDiscoveryListener();
 }
 
@@ -99,6 +103,13 @@ CVCMIServer::~CVCMIServer()
 }
 
 uint16_t CVCMIServer::prepare(bool connectToLobby, bool listenForConnections) {
+	const auto & directory = settings["session"]["worldDirectory"].String();
+	if(settings["session"]["previewPeer"].Bool() && !directory.empty())
+	{
+		if(connectToLobby || !listenForConnections || runByClient)
+			throw std::runtime_error("WorldNine requires a private standalone server");
+		world = std::make_unique<WorldSessions>(*this, directory);
+	}
 	if(connectToLobby) {
 		lobbyProcessor = std::make_unique<GlobalLobbyProcessor>(*this);
 		return 0;
@@ -119,7 +130,7 @@ uint16_t CVCMIServer::startAcceptingIncomingConnections(bool listenForConnection
 
 	if (listenForConnections)
 	{
-		auto srvport = networkServer->start(port);
+		auto srvport = networkServer->start(port, settings["session"]["previewPeer"].Bool());
 		logNetwork->info("Listening for connections at port %d", srvport);
 		return srvport;
 	}
@@ -129,6 +140,11 @@ uint16_t CVCMIServer::startAcceptingIncomingConnections(bool listenForConnection
 
 void CVCMIServer::onNewConnection(const std::shared_ptr<INetworkConnection> & connection)
 {
+	if(world)
+	{
+		world->accept(connection);
+		return;
+	}
 	if(getState() == EServerState::LOBBY)
 	{
 		activeConnections.push_back(std::make_shared<GameConnection>(connection));
@@ -143,9 +159,18 @@ void CVCMIServer::onNewConnection(const std::shared_ptr<INetworkConnection> & co
 
 void CVCMIServer::onPacketReceived(const std::shared_ptr<INetworkConnection> & connection, const std::vector<std::byte> & message)
 {
+	if(world && world->handshake(connection, message))
+		return;
 	std::shared_ptr<GameConnection> c = findConnection(connection);
 	if (c == nullptr)
+	{
+		if(world)
+		{
+			connection->close();
+			return;
+		}
 		throw std::out_of_range("Unknown connection received in CVCMIServer::findConnection");
+	}
 
 	std::unique_ptr<CPack> pack;
 	try
@@ -156,6 +181,31 @@ void CVCMIServer::onPacketReceived(const std::shared_ptr<INetworkConnection> & c
 	{
 		logNetwork->error("Rejecting invalid packet: %s", error.what());
 		onDisconnected(connection, error.what());
+		if(world)
+			connection->close();
+		return;
+	}
+	if(world)
+	{
+		if(auto * order = dynamic_cast<SharedWorldOrder *>(pack.get()))
+			gh->handleReceivedPack(c->connectionID, *order);
+		else if(auto * answer = dynamic_cast<QuestionAnswer *>(pack.get()))
+			gh->handleReceivedPack(c->connectionID, *answer);
+		else if(auto * build = dynamic_cast<BuildStructure *>(pack.get()); build && typeid(*build) == typeid(BuildStructure))
+			gh->handleReceivedPack(c->connectionID, *build);
+		else if(auto * recruit = dynamic_cast<RecruitCreatures *>(pack.get()))
+			gh->handleReceivedPack(c->connectionID, *recruit);
+		else if(auto * exchange = dynamic_cast<ArrangeStacks *>(pack.get()))
+			gh->handleReceivedPack(c->connectionID, *exchange);
+		else if(auto * visit = dynamic_cast<VisitTownBuilding *>(pack.get()))
+			gh->handleReceivedPack(c->connectionID, *visit);
+		else if(dynamic_cast<const LobbyClientDisconnected *>(pack.get()))
+		{
+			world->leave(connection);
+			connection->close();
+		}
+		else
+			logNetwork->warn("Rejected unsupported WorldNine request");
 		return;
 	}
 	CVCMIServerPackVisitor visitor(*this, this->gh, c);
@@ -233,6 +283,9 @@ void CVCMIServer::onTimer()
 	// we might receive onTimer call after transitioning from GAMEPLAY to LOBBY state, e.g. on game restart
 	if (getState() != EServerState::GAMEPLAY)
 		return;
+
+	if(world)
+		world->expire();
 
 	static const auto serverUpdateInterval = std::chrono::milliseconds(100);
 
@@ -333,7 +386,14 @@ bool CVCMIServer::prepareToStartGame()
 			si->startTime = std::time(nullptr);
 			si->saveDirectory.clear();
 			si->fileURI = mi->fileURI;
-			newGH->init(si.get(), progressTracking);	// may throw
+			if(settings["session"]["previewPeer"].Bool() && settings["session"]["previewWorldDay"].Integer() > 0)
+			{
+				SharedWorldPilot::bindPlayers(*this);
+				newGH->init(si.get(), progressTracking);
+				newGH->sharedWorld = std::make_unique<SharedWorldPilot>(*newGH, *this, std::chrono::seconds(settings["session"]["previewWorldDay"].Integer()));
+			}
+			else
+				newGH->init(si.get(), progressTracking);
 			started = true;
 			break;
 
@@ -430,18 +490,23 @@ void CVCMIServer::startGameImmediately()
 	lastTimerUpdateTime = gameplayStartTime = std::chrono::steady_clock::now();
 	onTimer();
 
-	multiplayerWelcomeMessage();
+	if(!gh->sharedWorld)
+		multiplayerWelcomeMessage();
 }
 
 void CVCMIServer::onDisconnected(const std::shared_ptr<INetworkConnection> & connection, const std::string & errorMessage)
 {
-	logNetwork->error("Network error receiving a pack. Connection has been closed");
-
+	if(world)
+	{
+		world->leave(connection);
+		return;
+	}
 	std::shared_ptr<GameConnection> c = findConnection(connection);
 
 	// player may have already disconnected via clientDisconnected call
 	if (c)
 	{
+		logNetwork->error("Network error receiving a pack: %s", errorMessage);
 		LobbyClientDisconnected lcd;
 		lcd.clientId = c->connectionID;
 		handleReceivedPack(c, lcd);

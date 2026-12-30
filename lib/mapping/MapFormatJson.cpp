@@ -10,6 +10,10 @@
 
 #include "StdInc.h"
 #include "MapFormatJson.h"
+#include "GeneratedMapState.h"
+#include "RegionalTerrain.h"
+#include "../networkPacks/SharedWorldOrder.h"
+#include "TownDiplomacy.h"
 
 #include "../filesystem/CInputStream.h"
 #include "../filesystem/COutputStream.h"
@@ -914,7 +918,14 @@ void CMapLoaderJson::readMap()
 	LOG_TRACE(logGlobal);
 	readHeader(true);
 	map->initTerrain();
-	readTerrain();
+	if(GeneratedMapState::enabled(*map))
+	{
+		for(int y=0; y<map->height; ++y)
+			for(int x=0; x<map->width; ++x)
+				map->getTile(int3(x,y,0)).terrainType = ETerrainId::ROCK;
+	}
+	else
+		readTerrain();
 	readObjects();
 	validateToroidalFootprintSizes(*map);
 	readScript();
@@ -1059,6 +1070,61 @@ void CMapLoaderJson::readHeader(const bool complete)
 
 	if(complete)
 	{
+		const auto & settings = static_cast<const JsonNode &>(header);
+		TownDiplomacy::configure(*map, settings[TownDiplomacy::key]);
+		if(!settings["Generate"].isNull() && !settings["Generate"].isBool())
+			throw std::runtime_error("Generate must be a boolean");
+		if(!settings["GenerateRegions"].isNull() && !settings["GenerateRegions"].isBool())
+			throw std::runtime_error("GenerateRegions must be a boolean");
+		if(settings["GenerateRegions"].Bool() && (!settings["Generate"].Bool() || map->width < 36 || map->height < 36))
+			throw std::runtime_error("GenerateRegions requires a Generate map of at least 36 by 36 cells");
+		const auto & plan = settings[RegionalTerrain::key];
+		if(!plan.isNull())
+		{
+			if(!plan.isString() || !settings["GenerateRegions"].Bool() || map->width < 72 || map->height < 72)
+				throw std::runtime_error("regionalTerrainV1 requires a string and a GenerateRegions map of at least 72 by 72 cells");
+			RegionalTerrain::decode(plan.String());
+			map->getScriptVariables().set(GeneratedMapState::scope, RegionalTerrain::key, plan);
+		}
+		const auto & toroidalPlan = settings[RegionalTerrain::toroidalKey];
+		if(!toroidalPlan.isNull())
+		{
+			if(!toroidalPlan.isBool() || (toroidalPlan.Bool() && plan.isNull()))
+				throw std::runtime_error("regionalTerrainToroidalV1 must be a boolean and requires regionalTerrainV1 when enabled");
+			if(toroidalPlan.Bool())
+				map->getScriptVariables().set(GeneratedMapState::scope, RegionalTerrain::toroidalKey, toroidalPlan);
+		}
+		const auto & passages = settings[SharedWorld::passagesKey];
+		if(!passages.isNull())
+		{
+			const auto validLane = [](const JsonNode & coord, int limit)
+			{
+				return coord.getType() == JsonNode::JsonType::DATA_INTEGER && coord.Integer() > 0 && coord.Integer() < limit - 1;
+			};
+			if(!passages.isStruct() || map->toroidal || map->levels() != 1
+				|| !validLane(passages["ew"], map->height) || !validLane(passages["ns"], map->width))
+				throw std::runtime_error("tradingPassages requires interior ew and ns coordinates on a bounded one-level map");
+			map->getScriptVariables().set(SharedWorld::scope, SharedWorld::passagesKey, passages);
+		}
+		const auto & expeditions = settings[RegionalTerrain::expeditionsKey];
+		if(!expeditions.isNull())
+		{
+			if(!expeditions.isBool() || (expeditions.Bool() && plan.isNull()))
+				throw std::runtime_error("regionalExpeditionsV1 must be a boolean and requires regionalTerrainV1 when enabled");
+			if(expeditions.Bool())
+				map->getScriptVariables().set(GeneratedMapState::scope, RegionalTerrain::expeditionsKey, expeditions);
+		}
+		if(settings["Generate"].isBool() && settings["Generate"].Bool())
+		{
+			if(map->levels() != 1 || map->toroidal)
+				throw std::runtime_error("Generate requires a bounded single-level map");
+			const auto & seed = settings["generationSeed"];
+			if(!seed.isNull() && (seed.getType() != JsonNode::JsonType::DATA_INTEGER || seed.Integer() < 0 || seed.Integer() > INT32_MAX))
+				throw std::runtime_error("Invalid generationSeed");
+			GeneratedMapState::setSeed(*map, seed.isNull() ? -1 : static_cast<int>(seed.Integer()));
+			if(settings["GenerateRegions"].Bool())
+				GeneratedMapState::enableRegions(*map);
+		}
 		readOptions(handler);
 		map->overrideGameSettings(static_cast<const JsonNode &>(header)["gameSettings"]);
 	}
@@ -1411,9 +1477,20 @@ void CMapSaverJson::addToArchive(const JsonNode & data, const std::string & file
 
 void CMapSaverJson::saveMap(const std::unique_ptr<CMap>& map)
 {
-	validateToroidalFootprintSizes(*map);
-	validateToroidalVisitOrder(*map);
-	this->map = map.get();
+	save(*map);
+}
+
+void CMapSaverJson::saveExplorationSnapshot(CMap & map)
+{
+	materializedExploration = true;
+	save(map);
+}
+
+void CMapSaverJson::save(CMap & map)
+{
+	validateToroidalFootprintSizes(map);
+	validateToroidalVisitOrder(map);
+	this->map = &map;
 	this->mapHeader = this->map;
 	writeHeader();
 	writeTerrain();
@@ -1474,6 +1551,29 @@ void CMapSaverJson::writeHeader()
 	writeTeams(handler);
 
 	header["battleOnly"].Bool() = mapHeader->battleOnly;
+	const auto & passages = SharedWorld::read(*map, SharedWorld::passagesKey);
+	if(!passages.isNull())
+		header[SharedWorld::passagesKey] = passages;
+	if(TownDiplomacy::enabled(*map))
+		header[TownDiplomacy::key] = TownDiplomacy::configuration(*map);
+	if(!materializedExploration && GeneratedMapState::enabled(*map))
+	{
+		header["Generate"].Bool() = true;
+		if(GeneratedMapState::regionsEnabled(*map))
+		{
+			header["GenerateRegions"].Bool() = true;
+			const auto & plan = GeneratedMapState::regionalTerrain(*map);
+			if(!plan.isNull())
+				header[RegionalTerrain::key] = plan;
+			if(GeneratedMapState::toroidalTerrainEnabled(*map))
+				header[RegionalTerrain::toroidalKey].Bool() = true;
+			if(GeneratedMapState::expeditionsEnabled(*map))
+				header[RegionalTerrain::expeditionsKey].Bool() = true;
+		}
+		const auto seed = map->getScriptVariables().get(GeneratedMapState::scope,"seed").Integer();
+		if(seed >= 0)
+			header["generationSeed"].Integer() = seed;
+	}
 
 	writeOptions(handler);
 	const JsonNode overrides = map->getGameSettingsOverrides();
@@ -1528,6 +1628,8 @@ JsonNode CMapSaverJson::writeTerrainLevel(const int index)
 
 void CMapSaverJson::writeTerrain()
 {
+	if(!materializedExploration && GeneratedMapState::enabled(*map))
+		return;
 	logGlobal->trace("Saving terrain");
 
 	for(int i = 0; i < map->levels(); i++)

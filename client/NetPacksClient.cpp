@@ -15,6 +15,9 @@
 #include "windows/GUIClasses.h"
 #include "windows/CCastleInterface.h"
 #include "mapView/mapHandler.h"
+#include "../lib/mapping/GeneratedMapState.h"
+#include "../lib/mapping/TownDiplomacy.h"
+#include "../lib/networkPacks/SharedWorldOrder.h"
 #include "mainmenu/CMainMenu.h"
 #include "adventureMap/AdventureMapInterface.h"
 #include "adventureMap/CInGameConsole.h"
@@ -255,6 +258,49 @@ void ApplyClientNetPackVisitor::visitFoWChange(FoWChange & pack)
 	callAllInterfaces(cl, &CGameInterface::invalidatePaths);
 }
 
+void ApplyClientNetPackVisitor::visitGeneratedTerrain(GeneratedTerrain & pack)
+{
+	callAllInterfaces(cl, &CGameInterface::invalidatePaths);
+	if(!settings["session"]["headless"].Bool())
+	{
+		const auto tiles = GeneratedMapState::viewNeighborhood(cl.gameState().getMap(),pack);
+		GAME->map().onTerrainChanged(tiles);
+		if(adventureInt)
+			adventureInt->onMapTilesChanged(tiles);
+	}
+	logGlobal->debug("GENERATE client applied %d tiles", pack.cells.size());
+}
+
+void ApplyClientNetPackVisitor::visitSetScriptVariable(SetScriptVariable & pack)
+{
+	if(pack.scope == TownDiplomacy::scope && pack.name == TownDiplomacy::gateStateKey && adventureInt)
+		adventureInt->onTownDiplomacyChanged();
+
+	if(pack.scope != SharedWorld::scope || pack.name != SharedWorld::levelKey)
+		return;
+	auto * player = GAME->interface();
+	const auto & data = pack.value;
+	if(!player || !player->worldNumber || player->worldHero.getNum() != data["hero"].Integer())
+		return;
+	const auto * hero = cl.gameInfo().getHero(player->worldHero);
+	const QuestionID question(data["question"].Integer());
+	const bool more = data["more"].Bool();
+	if(data["commander"].Bool())
+	{
+		std::vector<ui32> skills;
+		for(const auto & entry : data["skills"].Vector())
+			skills.push_back(entry.Integer());
+		callOnlyThatInterface(cl, hero->getOwner(), &CGameInterface::commanderGotLevel, hero->getCommander(), skills, more, question);
+	}
+	else
+	{
+		std::vector<SecondarySkill> skills;
+		for(const auto & entry : data["skills"].Vector())
+			skills.emplace_back(entry.Integer());
+		callOnlyThatInterface(cl, hero->getOwner(), &CGameInterface::heroGotLevel, hero, PrimarySkill(data["primary"].Integer()), skills, more, question);
+	}
+}
+
 static void dispatchGarrisonChange(CClient & cl, ObjectInstanceID army1, ObjectInstanceID army2)
 {
 	auto obj1 = cl.gameInfo().tryGetObj(army1);
@@ -399,6 +445,8 @@ void ApplyClientNetPackVisitor::visitHeroVisit(HeroVisit & pack)
 
 void ApplyClientNetPackVisitor::visitNewTurn(NewTurn & pack)
 {
+	if(GAME->interface() && GAME->interface()->worldNumber)
+		GAME->interface()->worldDawn();
 	callAllInterfaces(cl, &CGameInterface::invalidatePaths);
 
 	if(pack.newWeekNotification)
@@ -471,7 +519,7 @@ void ApplyClientNetPackVisitor::visitPlayerEndsGame(PlayerEndsGame & pack)
 		}
 	}
 
-	if(!settings["session"]["testmap"].isNull())
+	if(!settings["session"]["testmap"].isNull() || (settings["session"]["headless"].Bool() && !settings["session"]["testsave"].isNull()))
 	{
 		// In auto testing mode close client once game is over for all players
 		bool allPlayersEndedGame = std::none_of(gs.players.begin(), gs.players.end(), [](const auto & player)
@@ -755,6 +803,8 @@ void ApplyClientNetPackVisitor::visitSetObjectProperty(SetObjectProperty & pack)
 
 void ApplyClientNetPackVisitor::visitHeroLevelUp(HeroLevelUp & pack)
 {
+	if(GAME->interface() && GAME->interface()->worldNumber && pack.questionID == QuestionID::NONE)
+		return;
 	const CGHeroInstance * hero = cl.gameInfo().getHero(pack.heroId);
 	assert(hero);
 	callOnlyThatInterface(cl, pack.player, &CGameInterface::heroGotLevel, hero, pack.primskill, pack.skills, pack.moreLevelsFollow, pack.questionID);
@@ -762,6 +812,8 @@ void ApplyClientNetPackVisitor::visitHeroLevelUp(HeroLevelUp & pack)
 
 void ApplyClientNetPackVisitor::visitCommanderLevelUp(CommanderLevelUp & pack)
 {
+	if(GAME->interface() && GAME->interface()->worldNumber && pack.questionID == QuestionID::NONE)
+		return;
 	const CGHeroInstance * hero = cl.gameInfo().getHero(pack.heroId);
 	assert(hero);
 	const auto & commander = hero->getCommander();
@@ -772,6 +824,13 @@ void ApplyClientNetPackVisitor::visitCommanderLevelUp(CommanderLevelUp & pack)
 
 void ApplyClientNetPackVisitor::visitBlockingDialog(BlockingDialog & pack)
 {
+	if(pack.flags & BlockingDialog::TOWN_GATE)
+	{
+		if(const auto it = cl.playerint.find(pack.player); it != cl.playerint.end())
+			if(auto * player = dynamic_cast<CPlayerInterface *>(it->second.get()))
+				player->showTownGateDialog(pack);
+		return;
+	}
 	std::string str = pack.text.toString(&GAME->translator());
 
 	if(!callOnlyThatInterface(cl, pack.player, &CGameInterface::showBlockingDialog, str, pack.components, pack.questionID, (soundBase::soundID)pack.soundID, pack.selection(), pack.cancel(), pack.safeToAutoaccept()))
@@ -1069,6 +1128,14 @@ void ApplyClientNetPackVisitor::visitOpenWindow(OpenWindow & pack)
 {
 	switch(pack.window)
 	{
+	case EOpenWindowMode::GUEST_MARKET_WINDOW:
+		{
+			const auto * hero = cl.gameInfo().getHero(pack.visitor);
+			if(const auto it = cl.playerint.find(hero->getOwner()); it != cl.playerint.end())
+				if(auto * player = dynamic_cast<CPlayerInterface *>(it->second.get()))
+					player->showGuestMarketWindow(pack.object, pack.visitor, pack.questionID);
+		}
+		break;
 	case EOpenWindowMode::RECRUITMENT_FIRST:
 	case EOpenWindowMode::RECRUITMENT_ALL:
 		{

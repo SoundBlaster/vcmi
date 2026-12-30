@@ -10,6 +10,8 @@
 #include "StdInc.h"
 #include "../mapping/MapTopology.h"
 #include "GameStatePackVisitor.h"
+#include "../mapping/GeneratedMapState.h"
+#include "../mapping/CMapOperation.h"
 
 #include "CGameState.h"
 #include "HighScore.h"
@@ -32,6 +34,7 @@
 #include "../mapObjects/TownBuildingInstance.h"
 #include "../mapping/CCastleEvent.h"
 #include "../mapping/CMap.h"
+#include "../mapping/TownDiplomacy.h"
 #include "../networkPacks/StackLocation.h"
 #include "../spells/CSpell.h"
 
@@ -1344,6 +1347,45 @@ void GameStatePackVisitor::visitSetScriptVariable(SetScriptVariable & pack)
 	gs.getMap().getScriptVariables().set(pack.scope, pack.name, pack.value);
 }
 
+void GameStatePackVisitor::visitGeneratedTerrain(GeneratedTerrain & pack)
+{
+	auto & map = gs.getMap();
+	if(!GeneratedMapState::enabled(map))
+		throw std::runtime_error("Generated terrain on a fixed map");
+	static constexpr std::array<int,16> roadView{0,14,15,0,14,10,0,6,15,0,12,8,0,6,8,16};
+	static constexpr std::array<int,16> roadFlip{0,2,0,2,0,0,0,0,1,3,0,2,1,1,0,0};
+	std::set<int3> positions;
+	for(const auto & c : pack.cells)
+		if(!map.isInTheMap(c.pos) || c.land >= GeneratedMapState::terrainIds.size() || c.mark >= 11
+			|| GeneratedMapState::token(map,c.pos) != -1 || !positions.insert(c.pos).second)
+			throw std::runtime_error("Invalid or previously generated tile");
+	uint32_t digest = 2166136261u;
+	for(const auto & c : pack.cells)
+	{
+		auto & tile = map.getTile(c.pos);
+		tile.terrainType = TerrainId(GeneratedMapState::terrainIds[c.land]);
+		tile.terView = c.view;
+		const auto road = c.renderedRoadMask();
+		tile.roadType = road ? RoadId::DIRT_ROAD : RoadId::NO_ROAD;
+		tile.roadDir = roadView[road];
+		tile.extTileFlags = roadFlip[road] << 4;
+		GeneratedMapState::recordCell(map,c);
+	}
+	const auto affected = GeneratedMapState::viewNeighborhood(map,pack);
+	CDrawTerrainOperation::refreshGeneratedViews(map,affected);
+	for(const auto & p : affected)
+	{
+		const auto & tile = map.getTile(p);
+		const auto quarters = GeneratedMapState::viewQuarters(map,p);
+		digest = (digest ^ uint32_t(quarters)) * 16777619u;
+		digest = (digest ^ uint32_t(quarters >> 32)) * 16777619u;
+		for(int v : {p.x, p.y, p.z, tile.terrainType.getNum(), int(tile.terView),
+			tile.roadType.getNum(), int(tile.roadDir), int(tile.extTileFlags), GeneratedMapState::token(map,p)})
+			digest = (digest ^ static_cast<uint32_t>(v)) * 16777619u;
+	}
+	logGlobal->debug("GENERATE applied digest %u", digest);
+}
+
 void GameStatePackVisitor::visitSetQuestHint(SetQuestHint & pack)
 {
 	auto * questSource = dynamic_cast<QuestSource *>(gs.getObjInstance(pack.object));
@@ -1409,7 +1451,9 @@ void GameStatePackVisitor::visitSetObjectProperty(SetObjectProperty & pack)
 			if(oldOwner.isValidPlayer())
 			{
 				auto * state = gs.getPlayerState(oldOwner);
-				if(state->getTowns().empty())
+				if(TownDiplomacy::independent(gs.getMap(), oldOwner))
+					state->daysWithoutCastle = std::nullopt;
+				else if(state->getTowns().empty())
 					state->daysWithoutCastle = 0;
 			}
 			if(pack.identifier.as<PlayerColor>().isValidPlayer())

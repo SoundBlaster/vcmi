@@ -386,6 +386,11 @@ void SetScriptVariable::visitTyped(ICPackVisitor & visitor)
 	visitor.visitSetScriptVariable(*this);
 }
 
+void GeneratedTerrain::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitGeneratedTerrain(*this);
+}
+
 void DisableMapEvent::visitTyped(ICPackVisitor & visitor)
 {
 	visitor.visitDisableMapEvent(*this);
@@ -714,6 +719,11 @@ void BuildBoat::visitTyped(ICPackVisitor & visitor)
 void QuestionAnswer::visitTyped(ICPackVisitor & visitor)
 {
 	visitor.visitQuestionAnswer(*this);
+}
+
+void TownGateAction::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitTownGateAction(*this);
 }
 
 void MakeAction::visitTyped(ICPackVisitor & visitor)

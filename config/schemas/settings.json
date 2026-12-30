@@ -206,6 +206,7 @@
 				"fontUpscalingFilter",
 				"downscalingFilter",
 				"allowPortrait",
+				"graphics3D",
 				"asyncUpscaling",
 				"useHdTextures",
 				"assetCacheSize"
@@ -310,6 +311,11 @@
 				"allowPortrait" : {
 					"type" : "boolean",
 					"default" : false
+				},
+				"graphics3D" : {
+					"type" : "boolean",
+					"default" : false,
+					"description" : "adventure map and battles in 3D"
 				},
 				"asyncUpscaling" : {
 					"type" : "boolean",

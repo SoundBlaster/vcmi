@@ -14,6 +14,7 @@
 #include "MapRendererContext.h"
 #include "MapRendererContextState.h"
 #include "MapViewCache.h"
+#include "../hd2d/Hd2d.h"
 #include "MapViewModel.h"
 
 #include "../CPlayerInterface.h"
@@ -122,6 +123,8 @@ void MapViewController::modifyTileSize(int stepsChange, bool useDeadZone)
 		desiredZoom += Point(1,1);
 
 	Point minimal = model->getSingleTileSizeLowerLimit();
+	if(adventureContext && hd2d::enabled())
+		minimal = Point(12, 12); // In 3D, at smaller tile sizes most of the view would be outside the map
 	Point maximal = model->getSingleTileSizeUpperLimit();
 	Point actualZoom = {
 		std::clamp(desiredZoom.x, minimal.x, maximal.x),
@@ -210,7 +213,8 @@ void MapViewController::tick(uint32_t timeDelta)
 
 		Point positionCurr = vstd::lerp(positionFrom, positionDest, movementContext->progress);
 
-		setViewCenter(positionCurr, movementContext->tileDest.z);
+		if(!GAME->interface()->worldNumber || GAME->interface()->worldHero == hero->id)
+			setViewCenter(positionCurr, movementContext->tileDest.z);
 	}
 
 	if(teleportContext)
@@ -270,7 +274,8 @@ void MapViewController::afterRender()
 		if(movementContext->progress >= 0.999)
 		{
 			logGlobal->debug("Ending movement animation");
-			setViewCenter(hero->getSightCenter());
+			if(!GAME->interface()->worldNumber || GAME->interface()->worldHero == hero->id)
+				setViewCenter(hero->getSightCenter());
 
 			removeObject(context->getObject(movementContext->target));
 			addObject(context->getObject(movementContext->target));
@@ -514,6 +519,11 @@ void MapViewController::onObjectFadeOut(const CGObjectInstance * obj, const Play
 		removeObject(obj);
 }
 
+void MapViewController::onTerrainChanged(const std::set<int3> & tiles)
+{
+	view->invalidateTerrain(tiles);
+}
+
 void MapViewController::onObjectInstantAdd(const CGObjectInstance * obj, const PlayerColor & initiator)
 {
 	addObject(obj);
@@ -626,7 +636,8 @@ void MapViewController::onHeroMoved(const CGHeroInstance * obj, const int3 & fro
 	else // instant movement
 	{
 		addObject(movingObject);
-		setViewCenter(movingObject->visitablePos());
+		if(!GAME->interface()->worldNumber || GAME->interface()->worldHero == obj->id)
+			setViewCenter(movingObject->visitablePos());
 	}
 }
 

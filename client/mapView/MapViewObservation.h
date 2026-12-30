@@ -13,6 +13,10 @@
 #include <string>
 #include <vector>
 
+class CPlayerInterface;
+
+void updatePatrolState(const CPlayerInterface & interface);
+
 /// Consecutive visible displayed tiles in one row, with an exclusive end.
 struct MapObservationVisibleRun
 {

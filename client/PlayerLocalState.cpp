@@ -166,6 +166,8 @@ void PlayerLocalState::setSelection(const CArmedInstance * selection)
 
 void PlayerLocalState::setSelection(const CArmedInstance * selection, bool force)
 {
+	if(owner.worldNumber && selection && selection->id != owner.worldHero)
+		return;
 	if (!force && currentSelection == selection)
 		return;
 
@@ -317,6 +319,8 @@ void PlayerLocalState::swapOwnedTowns(size_t pos1, size_t pos2)
 
 void PlayerLocalState::synchronizeState()
 {
+	if(owner.worldNumber)
+		return;
 	JsonNode data;
 	serialize(data);
 	owner.cb->saveLocalState(data);

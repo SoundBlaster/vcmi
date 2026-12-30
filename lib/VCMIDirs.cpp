@@ -54,6 +54,8 @@ void IVCMIDirs::init()
 	bfs::create_directories(userConfigPath());
 	bfs::create_directories(userLogsPath());
 	bfs::create_directories(userSavePath());
+	// The scenario list refreshes only directories mounted at startup.
+	bfs::create_directories(userDataPath() / "Maps");
 }
 
 #ifdef VCMI_WINDOWS

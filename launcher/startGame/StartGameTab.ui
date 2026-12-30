@@ -796,6 +796,26 @@
         </spacer>
        </item>
        <item>
+        <widget class="QComboBox" name="comboBoxGraphics">
+         <property name="toolTip">
+          <string>Graphics for the adventure map and battles</string>
+         </property>
+         <property name="accessibleName">
+          <string>Graphics</string>
+         </property>
+         <item>
+          <property name="text">
+           <string>Classic 2D</string>
+          </property>
+         </item>
+         <item>
+          <property name="text">
+           <string>Heroes3D (experimental)</string>
+          </property>
+         </item>
+        </widget>
+       </item>
+       <item>
         <layout class="QHBoxLayout" name="horizontalLayout">
          <item>
           <widget class="QToolButton" name="buttonGameResume">

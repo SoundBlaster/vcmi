@@ -15,6 +15,7 @@
 #include "../Images.h"
 #include "../../GameEngine.h"
 #include "../../GameInstance.h"
+#include "../../mapView/mapHandler.h"
 #include "../../gui/Shortcut.h"
 #include "../Buttons.h"
 #include "../TextControls.h"
@@ -26,12 +27,22 @@
 #include "../../../lib/entities/hero/CHeroHandler.h"
 #include "../../../lib/mapObjects/CGHeroInstance.h"
 #include "../../../lib/mapObjects/CGMarket.h"
+#include "../../../lib/mapObjects/CGTownInstance.h"
+#include "../../../lib/mapping/TownDiplomacy.h"
 #include "../../../lib/texts/CGeneralTextHandler.h"
 
 CMarketBase::CMarketBase(const IMarket * market, const CGHeroInstance * hero)
 	: market(market)
 	, hero(hero)
 {
+}
+
+bool CMarketBase::isGuestMarket() const
+{
+	const auto * town = dynamic_cast<const CGTownInstance *>(market);
+	return town && hero && town->getOwner().isValidPlayer()
+		&& TownDiplomacy::enabled(*GAME->map().getMap())
+		&& hero->getOwner() != town->getOwner();
 }
 
 void CMarketBase::deselect()
@@ -213,7 +224,8 @@ CResourcesSelling::CResourcesSelling(const CTradeableItem::ClickPressedFunctor &
 	assert(this->tradeInterface);
 
 	bidTradePanel = std::make_shared<ResourcesPanel>(clickPressedCallback, std::bind(&CResourcesSelling::updateSubtitles, this), getTradeableResources(market));
-	labels.emplace_back(std::make_shared<CLabel>(156, 148, FONT_SMALL, ETextAlignment::CENTER, Colors::WHITE, LIBRARY->generaltexth->allTexts[270]));
+	const auto title = isGuestMarket() ? GAME->translator().translate("vcmi.townGate.guestResources") : LIBRARY->generaltexth->allTexts[270];
+	labels.emplace_back(std::make_shared<CLabel>(156, 148, FONT_SMALL, ETextAlignment::CENTER, Colors::WHITE, title));
 }
 
 void CResourcesSelling::updateSubtitles() const

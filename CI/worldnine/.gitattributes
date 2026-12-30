@@ -1,0 +1,2 @@
+*.sh text eol=lf
+*.patch -text whitespace=-blank-at-eol,-space-before-tab

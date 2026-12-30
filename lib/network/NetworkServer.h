@@ -29,5 +29,5 @@ public:
 
 	void receiveInternalConnection(std::shared_ptr<IInternalConnection> remoteConnection) override;
 
-	uint16_t start(uint16_t port) override;
+	uint16_t start(uint16_t port, bool loopbackOnly = false) override;
 };

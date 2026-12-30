@@ -32,7 +32,6 @@ class NewTurnProcessor : boost::noncopyable
 	std::vector<SetMovePoints> updateHeroesMovementPoints();
 
 	ResourceSet generatePlayerIncome(PlayerColor playerID, bool newWeek);
-	SetAvailableCreatures generateTownGrowth(const CGTownInstance * town, EWeekType weekType, CreatureID creatureWeek, bool firstDay, int additionalGrowth);
 	RumorState pickNewRumor(bool firstTurn);
 	bool pickGenericRumor(RumorState & rumor);
 	bool pickMapRumor(RumorState & rumor);
@@ -52,6 +51,7 @@ class NewTurnProcessor : boost::noncopyable
 public:
 	NewTurnProcessor(CGameHandler * gameHandler);
 
+	SetAvailableCreatures generateTownGrowth(const CGTownInstance * town, EWeekType weekType, CreatureID creatureWeek, bool firstDay, int additionalGrowth);
 	void onNewTurn();
 	/// Runs the scenario and town events of a starting turn. Called from the turn start
 	/// routine, so that a dialog an event opens is answered before the turn-start visits.

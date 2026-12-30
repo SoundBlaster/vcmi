@@ -20,6 +20,7 @@
 
 struct SideInBattle;
 class IMarket;
+class ObjectTemplate;
 class SpellCastEnvironment;
 class CCommanderInstance;
 class EVictoryLossCheckResult;
@@ -45,6 +46,7 @@ class CBaseForGHApply;
 class PlayerMessageProcessor;
 class BattleProcessor;
 class TurnOrderProcessor;
+class SharedWorldPilot;
 class TurnTimerHandler;
 class ActivityProcessor;
 class MapObjectVisitActivity;
@@ -66,11 +68,15 @@ class CGameHandler : public Environment, public IGameEventCallback
 	// Server-owned origin for a possible emergency return from on-foot transit.
 	std::map<ObjectInstanceID, int3> transientReturnLand;
 
+	friend class TownGateActivity;
+	bool moveHeroInternal(ObjectInstanceID hid, int3 dst, EMovementMode movementMode, bool transit, PlayerColor asker, const EPathfindingLayer & layer, ObjectInstanceID confirmedTown);
+
 public:
 	std::unique_ptr<HeroPoolProcessor> heroPool;
 	std::unique_ptr<BattleProcessor> battles;
 	std::unique_ptr<ActivityProcessor> activities;
 	std::unique_ptr<TurnOrderProcessor> turnOrder;
+	std::unique_ptr<SharedWorldPilot> sharedWorld;
 	std::unique_ptr<TurnTimerHandler> turnTimerHandler;
 	std::unique_ptr<NewTurnProcessor> newTurnProcessor;
 	std::unique_ptr<GameRandomizer> randomizer;
@@ -109,7 +115,8 @@ public:
 
 	// Helpers to create new object of specified type
 
-	std::shared_ptr<CGObjectInstance> createNewObject(const int3 & visitablePosition, MapObjectID objectID, MapObjectSubID subID);
+	std::shared_ptr<CGObjectInstance> createNewObject(const int3 & visitablePosition, MapObjectID objectID, MapObjectSubID subID,
+		std::shared_ptr<const ObjectTemplate> appearance = {});
 	void createWanderingMonster(const int3 & visitablePosition, CreatureID creature, int unitSize);
 	void createBoat(const int3 & visitablePosition, BoatId type, PlayerColor initiator) override;
 	void createHole(const int3 & visitablePosition, PlayerColor initiator);

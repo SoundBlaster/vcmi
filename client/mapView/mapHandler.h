@@ -45,6 +45,7 @@ public:
 	/// see MapObjectObserver interface
 	void onObjectFadeIn(const CGObjectInstance * obj, const PlayerColor & initiator);
 	void onObjectFadeOut(const CGObjectInstance * obj, const PlayerColor & initiator);
+	void onTerrainChanged(const std::set<int3> & tiles);
 	void onObjectInstantAdd(const CGObjectInstance * obj, const PlayerColor & initiator);
 	void onObjectInstantRemove(const CGObjectInstance * obj, const PlayerColor & initiator);
 	void onBeforeHeroTeleported(const CGHeroInstance * obj, const int3 & from, const int3 & dest);

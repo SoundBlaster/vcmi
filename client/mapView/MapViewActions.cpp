@@ -16,6 +16,8 @@
 
 #include "../adventureMap/AdventureMapInterface.h"
 #include "../GameEngine.h"
+#include "../hd2d/Hd2d.h"
+#include "../hd2d/HdMenu.h"
 #include "../gui/CursorHandler.h"
 #include "../gui/MouseButton.h"
 #include "render/IScreenHandler.h"
@@ -44,6 +46,14 @@ MapViewActions::MapViewActions(MapView & owner, const std::shared_ptr<MapViewMod
 	pos.h = model->getPixelsVisibleDimensions().y;
 
 	addUsedEvents(LCLICK | SHOW_POPUP | DRAG | DRAG_POPUP | GESTURE | HOVER | MOVE | WHEEL);
+
+	OBJECT_CONSTRUCTION;
+	menuButton = hd2d::menuButton(Point(pos.w - 6, 6));
+}
+
+bool MapViewActions::receiveEvent(const Point & position, int eventType) const
+{
+	return CIntObject::receiveEvent(position, eventType) && !(menuButton && menuButton->receiveEvent(position, eventType));
 }
 
 void MapViewActions::setContext(const std::shared_ptr<IMapRendererContext> & context)
@@ -51,11 +61,17 @@ void MapViewActions::setContext(const std::shared_ptr<IMapRendererContext> & con
 	this->context = context;
 }
 
+int3 MapViewActions::tileAt(const Point & cursorPosition) const
+{
+	const Point position = cursorPosition - pos.topLeft();
+	return hd2d::mapTileAt(*model, position).value_or(model->getTileAtScreenPoint(position));
+}
+
 void MapViewActions::clickPressed(const Point & cursorPosition)
 {
 	if (!settings["adventure"]["leftButtonDrag"].Bool())
 	{
-		auto tile = mapPosition(model->getTileAtScreenPoint(cursorPosition - pos.topLeft()));
+		auto tile = mapPosition(tileAt(cursorPosition));
 
 		if(tile)
 			adventureInt->onTileLeftClicked(*tile);
@@ -66,7 +82,7 @@ void MapViewActions::clickReleased(const Point & cursorPosition)
 {
 	if (!dragActive && settings["adventure"]["leftButtonDrag"].Bool())
 	{
-		auto tile = mapPosition(model->getTileAtScreenPoint(cursorPosition - pos.topLeft()));
+		auto tile = mapPosition(tileAt(cursorPosition));
 
 		if(tile)
 			adventureInt->onTileLeftClicked(*tile);
@@ -83,7 +99,7 @@ void MapViewActions::clickCancel(const Point & cursorPosition)
 
 void MapViewActions::showPopupWindow(const Point & cursorPosition)
 {
-	auto tile = mapPosition(model->getTileAtScreenPoint(cursorPosition - pos.topLeft()));
+	auto tile = mapPosition(tileAt(cursorPosition));
 
 	if(tile)
 		adventureInt->onTileRightClicked(*tile);
@@ -158,7 +174,7 @@ void MapViewActions::gesture(bool on, const Point & initialPosition, const Point
 
 void MapViewActions::handleHover(const Point & cursorPosition)
 {
-	auto tile = mapPosition(model->getTileAtScreenPoint(cursorPosition - pos.topLeft()));
+	auto tile = mapPosition(tileAt(cursorPosition));
 
 	if(!tile)
 	{

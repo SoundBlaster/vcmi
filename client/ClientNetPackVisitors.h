@@ -36,6 +36,8 @@ public:
 	void visitSetMovePoints(SetMovePoints & pack) override;
 	void visitSetResearchedSpells(SetResearchedSpells & pack) override;
 	void visitFoWChange(FoWChange & pack) override;
+	void visitGeneratedTerrain(GeneratedTerrain & pack) override;
+	void visitSetScriptVariable(SetScriptVariable & pack) override;
 	void visitChangeStackCount(ChangeStackCount & pack) override;
 	void visitSetStackType(SetStackType & pack) override;
 	void visitEraseStack(EraseStack & pack) override;

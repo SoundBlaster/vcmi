@@ -21,6 +21,7 @@
 #include "AdventureMapWidget.h"
 #include "AdventureMapShortcuts.h"
 
+#include "../hd2d/HdMenu.h"
 #include "../mapView/mapHandler.h"
 #include "../mapView/MapView.h"
 #include "../replay/GameplayReplayer.h"
@@ -39,6 +40,7 @@
 #include "../CPlayerInterface.h"
 
 #include "../../lib/mapping/CMap.h"
+#include "../../lib/mapping/TownDiplomacy.h"
 #include "../../lib/GameLibrary.h"
 #include "../../lib/IGameSettings.h"
 #include "../../lib/StartInfo.h"
@@ -128,9 +130,21 @@ void AdventureMapInterface::onTownChanged(const CGTownInstance * town)
 		widget->getInfoBar()->showSelection();
 }
 
+void AdventureMapInterface::onTownDiplomacyChanged()
+{
+	if(widget)
+		widget->updateTownDiplomacyButton();
+}
+
 void AdventureMapInterface::showInfoBoxMessage(const std::vector<Component> & components, std::string message, int timer)
 {
 	widget->getInfoBar()->pushComponents(components, message, timer);
+}
+
+void AdventureMapInterface::replaceInfoBoxMessage(std::string message, int timer)
+{
+	widget->getInfoBar()->popAll();
+	widget->getInfoBar()->pushComponents({}, std::move(message), timer);
 }
 
 void AdventureMapInterface::activate()
@@ -193,7 +207,7 @@ void AdventureMapInterface::dim(Canvas & to)
 		}
 	for (auto window : ENGINE->windows().findWindows<CIntObject>())
 	{
-		if (!std::dynamic_pointer_cast<AdventureMapInterface>(window) && !std::dynamic_pointer_cast<RadialMenu>(window) && !window->isPopupWindow() && (settings["adventure"]["backgroundDimSmallWindows"].Bool() || isBigWindow(window) || shortcuts->getState() == EAdventureState::HOTSEAT_WAIT))
+		if (!std::dynamic_pointer_cast<AdventureMapInterface>(window) && !std::dynamic_pointer_cast<RadialMenu>(window) && !hd2d::isMenu(*window) && !window->isPopupWindow() && (settings["adventure"]["backgroundDimSmallWindows"].Bool() || isBigWindow(window) || shortcuts->getState() == EAdventureState::HOTSEAT_WAIT))
 		{
 			Rect targetRect(0, 0, ENGINE->screenDimensions().x, ENGINE->screenDimensions().y);
 			ColorRGBA colorToFill(0, 0, 0, std::clamp<int>(backgroundDimLevel, 0, 255));
@@ -632,9 +646,20 @@ void AdventureMapInterface::onTileLeftClicked(const int3 &targetPosition)
 	if(!GAME->interface()->cb->isVisible(targetPosition))
 		return;
 
+	if(GAME->interface()->worldNumber && topBlocking && topBlocking->ID == Obj::TOWN && topBlocking->getOwner().isValidPlayer())
+	{
+		const auto * town = static_cast<const CGTownInstance *>(topBlocking);
+		if(vstd::contains(GAME->interface()->localState->getOwnedTowns(), town))
+			GAME->interface()->openTownWindow(town);
+		else
+			showInfoBoxMessage({}, GAME->translator().translate("vcmi.world.otherTown"), 3000);
+		return;
+	}
+
 	//check if we can select this object
 	bool canSelect = topBlocking && topBlocking->ID == Obj::HERO && topBlocking->tempOwner == GAME->interface()->playerID;
-	canSelect |= topBlocking && topBlocking->ID == Obj::TOWN && GAME->interface()->cb->getPlayerRelations(GAME->interface()->playerID, topBlocking->tempOwner) != PlayerRelations::ENEMIES;
+	canSelect |= topBlocking && topBlocking->ID == Obj::TOWN && (topBlocking->getOwner() == GAME->interface()->playerID
+		|| (!TownDiplomacy::enabled(*GAME->map().getMap()) && GAME->interface()->cb->getPlayerRelations(GAME->interface()->playerID, topBlocking->tempOwner) != PlayerRelations::ENEMIES));
 
 	if(GAME->interface()->localState->getCurrentArmy()->ID != Obj::HERO) //hero is not selected (presumably town)
 	{
@@ -764,12 +789,19 @@ void AdventureMapInterface::onTileHovered(const int3 &targetPosition)
 	}
 
 	auto objRelations = PlayerRelations::ALLIES;
+	const auto & map = *GAME->map().getMap();
+	const auto * gateTown = TownDiplomacy::enabled(map) ? TownDiplomacy::playerTownAt(map, targetPosition) : nullptr;
+	const bool foreignGate = gateTown && gateTown->getOwner() != GAME->interface()->playerID;
 
 	if(objAtTile)
 	{
 		objRelations = GAME->interface()->cb->getPlayerRelations(GAME->interface()->playerID, objAtTile->tempOwner);
 		std::string text = (GAME->interface()->localState->getCurrentHero() ? objAtTile->getHoverText(GAME->interface()->localState->getCurrentHero()) : objAtTile->getHoverText(GAME->interface()->playerID)).toString(&GAME->translator());
 		boost::replace_all(text,"\n"," ");
+		if(foreignGate)
+			text += " — " + GAME->translator().translate(TownDiplomacy::policyTextID(TownDiplomacy::GateState(map).policy(*gateTown)));
+		else if(objAtTile->ID == Obj::HERO && TownDiplomacy::independent(map, objAtTile->getOwner()))
+			text += " — " + GAME->translator().translate("vcmi.townGate.independent");
 		if (ENGINE->isKeyboardCmdDown())
 			text.append(" (" + std::to_string(targetPosition.x) + ", " + std::to_string(targetPosition.y) + ", " + std::to_string(targetPosition.z) + ")");
 		ENGINE->statusbar()->write(text);
@@ -882,7 +914,7 @@ void AdventureMapInterface::onTileHovered(const int3 &targetPosition)
 
 		case EPathNodeAction::BATTLE:
 		case EPathNodeAction::TELEPORT_BATTLE:
-			ENGINE->cursor().set(cursorAttack[turns]);
+			ENGINE->cursor().set(foreignGate ? cursorVisit[turns] : cursorAttack[turns]);
 			break;
 
 		case EPathNodeAction::EMBARK:

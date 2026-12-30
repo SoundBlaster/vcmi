@@ -22,10 +22,13 @@
 #include "../GameEngine.h"
 #include "render/CAnimation.h"
 #include "render/Canvas.h"
+#include "render/CanvasImage.h"
 #include "render/IImage.h"
 #include "render/IRenderHandler.h"
 #include "render/Colors.h"
 #include "render/Graphics.h"
+#include "render/EFont.h"
+#include "../gui/TextAlignment.h"
 
 #include "../../lib/CConfigHandler.h"
 #include "../../lib/IGameSettings.h"
@@ -39,6 +42,10 @@
 #include "../../lib/mapObjects/MiscObjects.h"
 #include "../../lib/mapObjects/ObjectTemplate.h"
 #include "../../lib/mapping/CMap.h"
+#include "../../lib/mapping/GeneratedMapState.h"
+#include "../../lib/mapping/TownDiplomacy.h"
+#include "../../lib/networkPacks/SharedWorldOrder.h"
+#include "../../lib/mapping/MapEditUtils.h"
 #include "../../lib/mapping/MapTopology.h"
 #include "../../lib/mapping/TerrainTile.h"
 #include "../../lib/pathfinder/CGPathNode.h"
@@ -167,7 +174,7 @@ int MapTileStorage::groupCount(size_t fileIndex, size_t rotationIndex, size_t im
 }
 
 MapRendererTerrain::MapRendererTerrain()
-	: storage(LIBRARY->terrainTypeHandler->size())
+	: storage(LIBRARY->terrainTypeHandler->size()), generated(GeneratedMapState::enabled(*GAME->map().getMap()))
 {
 	logGlobal->debug("Loading map terrains");
 	for(const auto & terrain : LIBRARY->terrainTypeHandler->getObjects())
@@ -180,6 +187,26 @@ void MapRendererTerrain::renderTile(IMapRendererContext & context, Canvas & targ
 	const TerrainTile & mapTile = context.getMapTile(coordinates);
 
 	int32_t terrainIndex = mapTile.getTerrainID().getNum();
+	if(generated)
+	{
+		if(renderGeneratedGround(context, target, coordinates))
+			return;
+
+		const auto encoded = GeneratedMapState::viewQuarters(*GAME->map().getMap(),coordinates);
+		if(encoded)
+		{
+			for(int q=0; q<4; ++q)
+			{
+				const int part = ((encoded-1) >> (10*q)) & 1023;
+				const int frame = part & 255, flip = part >> 8;
+				const int count = storage.groupCount(terrainIndex,flip,frame);
+				const auto & image = storage.find(terrainIndex,flip,frame,count > 1 ? context.terrainImageIndex(count) : 0);
+				const Point offset(16*(q&1), 16*(q>>1));
+				if(image) target.draw(image,offset,Rect(offset.x,offset.y,16,16));
+			}
+			return;
+		}
+	}
 	int32_t imageIndex = mapTile.terView;
 	int32_t rotationIndex = mapTile.extTileFlags % 4;
 
@@ -194,6 +221,121 @@ void MapRendererTerrain::renderTile(IMapRendererContext & context, Canvas & targ
 	}
 
 	target.draw(image, Point(0, 0));
+}
+
+namespace
+{
+constexpr int groundTileSize = 32;
+
+float terrainBlendRamp(float value)
+{
+	const float t = std::clamp(value, 0.f, 1.f);
+	return t * t * (3.f - 2.f * t);
+}
+}
+
+const std::vector<uint8_t> & MapRendererTerrain::groundTexture(TerrainId terrain, uint32_t variant)
+{
+	const auto pattern = LIBRARY->terviewh->getTerrainViewPatternsById(terrain, "n1");
+	const int first = pattern ? pattern->get().front().mapping.front().first : 0;
+	const int last = pattern ? pattern->get().front().mapping.front().second : first;
+	const int frame = first + variant % (last - first + 1);
+	const auto [it, inserted] = groundTextures.try_emplace({terrain.getNum(), frame});
+	if(inserted)
+	{
+		const auto texture = storage.find(terrain.getNum(), 0, frame);
+		if(!texture)
+			return it->second;
+
+		CanvasImage image(Point(groundTileSize, groundTileSize), CanvasScalingPolicy::IGNORE);
+		auto canvas = image.getCanvas();
+		canvas.draw(texture, Point(0, 0));
+		image.readPixelsRGBA(it->second);
+	}
+	return it->second;
+}
+
+bool MapRendererTerrain::renderGeneratedGround(IMapRendererContext & context, Canvas & target, const int3 & coordinates)
+{
+	const auto & map = *GAME->map().getMap();
+	const auto & center = context.getMapTile(coordinates);
+	if(center.isWater() || !center.getTerrain()->isPassable() || GeneratedMapState::token(map, coordinates) < 0)
+		return false;
+
+	const auto topology = map.getTopology();
+	std::array<TerrainId, 9> ground;
+	std::vector<Point> water;
+	for(int dy = -1; dy <= 1; ++dy)
+		for(int dx = -1; dx <= 1; ++dx)
+		{
+			const auto pos = topology.canonicalize(coordinates + int3(dx, dy, 0));
+			const auto & neighbor = pos && context.isInMap(*pos) && GeneratedMapState::token(map, *pos) >= 0
+				? context.getMapTile(*pos) : center;
+			auto material = neighbor.getTerrainID();
+			if(neighbor.isWater())
+			{
+				water.emplace_back(dx, dy);
+				material = ETerrainId::SAND;
+			}
+			ground[(dy + 1) * 3 + dx + 1] = material;
+		}
+
+	if(water.empty() && std::all_of(ground.begin(), ground.end(), [&](TerrainId material) { return material == center.getTerrainID(); }))
+		return false;
+
+	const uint32_t variant = (uint32_t(coordinates.x) * 0x9e3779b9u) ^ (uint32_t(coordinates.y) * 0x85ebca6bu);
+	std::array<const std::vector<uint8_t> *, 9> textures;
+	std::transform(ground.begin(), ground.end(), textures.begin(), [&](TerrainId terrain) { return &groundTexture(terrain, variant); });
+	const auto & sand = groundTexture(ETerrainId::SAND, variant);
+	if(sand.empty() || std::any_of(textures.begin(), textures.end(), [](const auto * texture) { return texture->empty(); }))
+		return false;
+
+	const Point tileSize(groundTileSize, groundTileSize);
+	Canvas blend(tileSize, CanvasScalingPolicy::IGNORE);
+	auto frequency = [&](float ideal, int span)
+	{
+		constexpr float turn = 6.283185307f;
+		return map.toroidal ? std::round(ideal * span / turn) * turn / span : ideal;
+	};
+	const float freqX = frequency(6.f, map.width), freqY = frequency(6.f, map.height);
+	const float crossX = frequency(2.f, map.width), crossY = frequency(2.f, map.height);
+	const float detailX = frequency(16.f, map.width), detailY = frequency(15.f, map.height);
+	for(int y = 0; y < groundTileSize; ++y)
+		for(int x = 0; x < groundTileSize; ++x)
+		{
+			const float u = (x + .5f) / groundTileSize - .5f;
+			const float v = (y + .5f) / groundTileSize - .5f;
+			const int dx = u < 0 ? -1 : 1;
+			const int dy = v < 0 ? -3 : 3;
+			const float worldX = coordinates.x + u;
+			const float worldY = coordinates.y + v;
+			const float wiggleX = .11f * std::sin(freqY * worldY + crossX * worldX) + .04f * std::sin(detailY * worldY);
+			const float wiggleY = .11f * std::sin(freqX * worldX - crossY * worldY) + .04f * std::sin(detailX * worldX);
+			// Use the same boundary displacement on both sides of each cell edge.
+			const float wx = terrainBlendRamp((std::abs(u) + dx * wiggleX - .38f) / .24f);
+			const float wy = terrainBlendRamp((std::abs(v) + (dy < 0 ? -wiggleY : wiggleY) - .38f) / .24f);
+			const std::array<float, 4> weights{(1 - wx) * (1 - wy), wx * (1 - wy), (1 - wx) * wy, wx * wy};
+			const std::array<int, 4> indices{4, 4 + dx, 4 + dy, 4 + dx + dy};
+			float shore = 0.f;
+			const float beachWidth = .33f + .32f * (wiggleX + wiggleY);
+			for(const auto & offset : water)
+			{
+				const float a = std::max(0.f, std::abs(u - offset.x) - .5f);
+				const float b = std::max(0.f, std::abs(v - offset.y) - .5f);
+				shore = std::max(shore, 1.f - terrainBlendRamp(std::sqrt(a * a + b * b) / beachWidth));
+			}
+			const size_t pixel = 4 * (y * groundTileSize + x);
+			auto channel = [&](size_t c)
+			{
+				float land = 0.f;
+				for(size_t i = 0; i < weights.size(); ++i)
+					land += weights[i] * (*textures[indices[i]])[pixel + c];
+				return static_cast<uint8_t>(std::lround(std::lerp(land, float(sand[pixel + c]), shore)));
+			};
+			blend.drawPoint(Point(x, y), ColorRGBA(channel(0), channel(1), channel(2), 255));
+		}
+	target.drawScaled(blend, Point(0, 0), tileSize);
+	return true;
 }
 
 uint8_t MapRendererTerrain::checksum(IMapRendererContext & context, const int3 & coordinates)
@@ -505,6 +647,8 @@ std::shared_ptr<CAnimation> MapRendererObjects::getFlagAnimation(const CGObjectI
 	{
 		assert(dynamic_cast<const CGHeroInstance *>(obj) != nullptr);
 		assert(obj->tempOwner.isValidPlayer());
+		if(TownDiplomacy::independent(*GAME->map().getMap(), obj->getOwner()))
+			return nullptr;
 		return getAnimation(AnimationPath::builtin(heroFlags[obj->tempOwner.getNum()]), true, EImageBlitMode::WITH_SHADOW);
 	}
 
@@ -611,6 +755,59 @@ void MapRendererObjects::renderObject(IMapRendererContext & context, Canvas & ta
 
 	for(auto layer : {LAYER_COLOR_OVERLAY, LAYER_FLAG, LAYER_OVERLAY})
 		renderImage(context, target, coordinates, instance, images[layer], transparencyFactor);
+
+	if(instance->ID == Obj::HERO && GAME->interface() && GAME->interface()->worldNumber)
+	{
+		const Point offset = context.objectImageOffset(instance->id, coordinates) - Point(instance->getVisitableOffset()) * Point(32, 32);
+		if(offset == Point(0, 32))
+			drawWorldBadge(target, instance->id, Point(17, 1));
+	}
+
+	if(instance->ID == Obj::HERO && TownDiplomacy::independent(*GAME->map().getMap(), instance->getOwner()))
+	{
+		const auto alpha = static_cast<uint8_t>(std::round(255 * context.objectTransparency(instance->id, coordinates) * transparencyFactor));
+		if(alpha == 0)
+			return;
+		const Point anchor = context.objectImageOffset(instance->id, coordinates) - Point(instance->getVisitableOffset()) * Point(32, 32);
+		const Point banner = anchor + Point(4, -14);
+		drawIndependentFlag(target, banner, Rect(0, 0, 32, 32), alpha);
+	}
+}
+
+void MapRendererObjects::drawWorldBadge(Canvas & target, ObjectInstanceID hero, const Point & origin)
+{
+	const auto & roster = SharedWorld::read(*GAME->map().getMap(), SharedWorld::rosterKey);
+	for(const auto & [id, slot] : roster.Struct())
+	{
+		if(slot["hero"].Integer() != hero.getNum())
+			continue;
+		const bool local = GAME->interface()->worldHero == hero;
+		const ColorRGBA gold(248, 207, 114);
+		const ColorRGBA dark(30, 29, 35);
+		const Rect badge(origin, Point(15, 17));
+		target.drawColor(badge, local ? gold : dark);
+		target.drawBorder(badge, local ? dark : gold);
+		target.drawText(origin + Point(7, 8), FONT_SMALL, local ? dark : Colors::WHITE, ETextAlignment::CENTER, std::to_string(slot["number"].Integer()));
+		break;
+	}
+}
+
+void MapRendererObjects::drawIndependentFlag(Canvas & target, const Point & banner, const Rect & bounds, uint8_t alpha)
+{
+	auto paint = [&](int x, int y, int width, int height, ColorRGBA color)
+	{
+		const Rect part = Rect(banner + Point(x, y), Point(width, height)).intersect(bounds);
+		if(part.w > 0 && part.h > 0)
+		{
+			color.a = alpha;
+			target.drawColor(part, color);
+		}
+	};
+	paint(0, 0, 2, 22, ColorRGBA(59, 47, 39));
+	paint(1, 0, 1, 21, ColorRGBA(198, 178, 138));
+	paint(2, 1, 15, 11, ColorRGBA(65, 61, 51));
+	paint(3, 2, 13, 9, ColorRGBA(249, 247, 235));
+	paint(3, 9, 13, 2, ColorRGBA(201, 197, 183));
 }
 
 void MapRendererObjects::renderGround(IMapRendererContext & context, Canvas & target, const int3 & coordinates)

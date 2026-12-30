@@ -10,6 +10,7 @@
 #include "StdInc.h"
 
 #include "SelectionTab.h"
+#include "NeuralMapWindow.h"
 #include "CSelectionBase.h"
 #include "CLobbyScreen.h"
 #include "BattleOnlyModeTab.h"
@@ -202,6 +203,18 @@ SelectionTab::SelectionTab(ESelectionScreen Type)
 		}
 		scenarioTabConfigurable->setMapSizeLabelVisible(!CResourceHandler::get()->existsResource(AnimationPath::builtin("SCGTBUT.DEF")));
 
+		if(tabType == ESelectionScreen::newGame && GAME->server().loadMode == ELoadMode::NONE && !GAME->server().battleMode)
+		{
+			const auto position = ENGINE->isRoeData() ? Point(18, 17) : Point(23, 52);
+			if(!ENGINE->isRoeData())
+				scenarioTabConfigurable->setMapSizeLabelVisible(false);
+			buttonNeuralMap = std::make_shared<CButton>(position, AnimationPath::builtin("GSPBUT2"), CButton::tooltip("", LIBRARY->generaltexth->translate("vcmi.lobby.neuralMap.help")), [this]()
+			{
+				ENGINE->windows().createAndPushWindow<NeuralMapWindow>([this](const std::string & fileURI){ selectGeneratedMap(fileURI); });
+			});
+			buttonNeuralMap->setTextOverlay(LIBRARY->generaltexth->translate("vcmi.lobby.neuralMap.button"), FONT_SMALL, Colors::YELLOW);
+		}
+
 		std::array xpos = {23, 55, 88, 121, 306, 339};
 		if(ENGINE->isRoeData())
 			xpos = {20, 52, 0, 85, 270, 303};
@@ -339,6 +352,11 @@ SelectionTab::SelectionTab(ESelectionScreen Type)
 		listItems.push_back(std::make_shared<ListItem>(Point(30, (enableUiEnhancements ? 154 : 129) + i * 25)));
 
 	labelTabTitle = std::make_shared<CLabel>(205 - (ENGINE->isRoeData() ? 18 : 0), 28, FONT_MEDIUM, ETextAlignment::CENTER, Colors::WHITE, tabTitle);
+	if(buttonNeuralMap && ENGINE->isRoeData())
+	{
+		labelTabTitle->moveBy(Point(50, 0));
+		labelTabTitle->setMaxWidth(164);
+	}
 	slider = std::make_shared<CSlider>(Point(372 - (ENGINE->isRoeData() ? 36 : 0), 86 + (enableUiEnhancements ? 54 : 0)), (tabType != ESelectionScreen::saveGame ? 480 : 430) - (enableUiEnhancements ? 54 : 0), std::bind(&SelectionTab::sliderMove, this, _1), positionsToShow, (int)curItems.size(), 0, Orientation::VERTICAL, CSlider::BLUE);
 	slider->setPanningStep(24);
 	slider->setInertiaEnabled(true);
@@ -415,6 +433,24 @@ void SelectionTab::openFolder(const std::string & folder, const std::function<vo
 	LobbyRequestScenarioList request;
 	request.folder = folder;
 	sendListRequest(request, [onOpened](const LobbyScenarioList &){ onOpened(); });
+}
+
+void SelectionTab::selectGeneratedMap(const std::string & fileURI)
+{
+	if(searchInput)
+		searchInput->setText("");
+	if(auto group = scenarioTabConfigurable->mapSizeFilterGroup())
+		group->setSelected(0);
+	currentMapSizeFilter = 0;
+	openFolder(ScenarioList::getFolderOf(fileURI), [this, fileURI]()
+	{
+		if(!selectFileInCurrentFolder(fileURI))
+		{
+			selectionPos = curItems.size();
+			notifySelection(nullptr);
+			CInfoWindow::showInfoDialog(LIBRARY->generaltexth->translate("vcmi.lobby.neuralMap.missing") + "\n" + fileURI, {});
+		}
+	});
 }
 
 void SelectionTab::requestLastSelection()
